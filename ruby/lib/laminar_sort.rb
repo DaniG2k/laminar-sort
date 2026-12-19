@@ -18,14 +18,40 @@
 # =============================================================================
 
 module LaminarSort
-  SMALL_THRESHOLD = 16 # Base case (in C/Go: branchless sorting networks <= 16)
+  SMALL_THRESHOLD = 16 # Base case (scalars: sorting networks; sort_by pairs: stable insertion sort)
   KAPPA           = 3  # Merge-to-quicksort cost ratio (min_run ~= n^(2/3))
+
+  KeyedValue = Struct.new(:key, :value) do
+    def <(other)
+      key < other.key
+    end
+
+    def ==(other)
+      key == other.key
+    end
+  end
+  private_constant :KeyedValue
 
   module_function
 
   # Returns a new sorted array without modifying +arr+.
   def sort(arr)
     sort!(arr.dup)
+  end
+
+  # Sorts +enum+ by the keys returned by the block (Schwartzian transform).
+  # Matches CRuby PR #20921: inputs of 16 or fewer elements keep ties in input
+  # order via stable insertion sort; larger inputs use the unstable Laminar Sort core.
+  def sort_by(enum, &block)
+    return enum.to_enum(:sort_by) unless block_given?
+
+    pairs = enum.map do |v|
+      k = yield v
+      raise ArgumentError, "comparison of Float with #{k.class} failed" if k.is_a?(Float) && k.nan?
+
+      KeyedValue.new(k, v)
+    end
+    sort!(pairs).map!(&:value)
   end
 
   # Sorts +arr+ in place in ascending order (unstable) and returns +arr+.

@@ -27,7 +27,7 @@ The name comes from the central idea: already-ordered stretches ("laminar runs")
 ## How it works
 
 1. **Up-front `NaN` separation (floats):** For floating-point slices, `NaN` values are moved to the front once before sorting, preserving `NaN` payloads and signed zeros (`-0.0` / `+0.0`) while letting inner loops compile to branchless `FMIN`/`FMAX` (`arm64`) or `MINSD`/`MAXSD` (`amd64`).
-2. **Branchless sorting networks ($n \le 16$) and two-ended merge ($17 \le n \le 32$):** Small inputs use minimal/best-known comparator networks with zero data-dependent branches; sizes 17–32 split into two networks and merge from both ends simultaneously.
+2. **Branchless sorting networks ($n \le 16$) and two-ended merge ($17 \le n \le 32$):** Small scalar inputs use minimal/best-known comparator networks with zero data-dependent branches; sizes 17–32 split into two networks and merge from both ends simultaneously. For key-value sorts (`sort_by` in CRuby PR #20921 and `LaminarSort.sort_by` here), inputs with $n \le 16$ use a stable insertion sort instead so ties stay in input order for backward compatibility with existing Ruby code.
 3. **Outlier-tolerant natural run detection:** Scans for ascending or descending runs (tolerating isolated outliers and short outlier clusters) so sorted, reversed, rotated, organ-pipe, and nearly-sorted inputs skip full quicksort.
 4. **Branchless quicksort core:**
    - **Sublinear recursive median-of-3 pivot sampling:** Scales sample size sublinearly with subarray length to drive expected comparisons close to $n \lg n$.
@@ -64,8 +64,9 @@ Laminar Sort is not a single isolated primitive — it synthesizes and adapts we
 require_relative "ruby/lib/laminar_sort"
 
 arr = [5, 1, 4, 2, 3]
-LaminarSort.sort(arr)   # => [1, 2, 3, 4, 5] (non-mutating)
-LaminarSort.sort!(arr)  # => [1, 2, 3, 4, 5] (in-place)
+LaminarSort.sort(arr)                    # => [1, 2, 3, 4, 5] (non-mutating)
+LaminarSort.sort!(arr)                   # => [1, 2, 3, 4, 5] (in-place)
+LaminarSort.sort_by(%w[pear fig], &:size) # => ["fig", "pear"] (stable for n <= 16)
 ```
 
 Run Ruby tests and demo:

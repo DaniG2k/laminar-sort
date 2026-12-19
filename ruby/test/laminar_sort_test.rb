@@ -96,4 +96,30 @@ class LaminarSortTest < Minitest::Test
     arr = Array.new(500) { "key_%04d" % rng.rand(200) }
     assert_sorted_matches_stdlib(arr, "strings")
   end
+
+  def test_sort_by_and_small_tie_order
+    assert_equal %w[c b a],
+                 LaminarSort.sort_by([["b", 1], ["a", 1], ["c", 0]], &:last).map(&:first)
+    assert_equal %w[fig pear kiwi plum date apple],
+                 LaminarSort.sort_by(%w[pear fig apple kiwi plum date], &:size)
+
+    rng = Random.new(20_921)
+    (2..16).each do |n|
+      [
+        Array.new(n) { |i| [i, rng.rand(-2..2)] },
+        Array.new(n) { |i| [i, rng.rand(-2..2).to_f] },
+        Array.new(n) { |i| [i, i.even? ? rng.rand(-2..2) : rng.rand(-2..2).to_f] },
+      ].each do |pairs|
+        expected = pairs.sort_by { |idx, key| [key, idx] }
+        assert_equal expected, LaminarSort.sort_by(pairs, &:last)
+      end
+    end
+
+    # Larger sort_by with non-comparable payloads
+    items = Array.new(1_000) { |i| { id: i, key: rng.rand(-50..50) } }
+    sorted = LaminarSort.sort_by(items) { |h| h[:key] }
+    assert_equal items.map { |h| h[:key] }.sort, sorted.map { |h| h[:key] }
+
+    assert_raises(ArgumentError) { LaminarSort.sort_by([1, 2]) { |x| x == 2 ? Float::NAN : x } }
+  end
 end
