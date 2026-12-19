@@ -1,0 +1,6 @@
+.DS_Store
+*.out
+*.test
+*.prof
+__pycache__/
+*.pyc
