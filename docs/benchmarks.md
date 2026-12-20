@@ -70,7 +70,7 @@ Minimal `main` packages calling `slices.Sort`:
 
 | Platform | `Array#sort` geomean | `Enumerable#sort_by` geomean | Faster / Within ±5% / Slower |
 | --- | ---: | ---: | --- |
-| `darwin/arm64` (Apple M5 Pro) | **5.47× – 6.02×** | **1.30×+** | **141 / 27 / 0** |
+| `darwin/arm64` (Apple M5 Pro) | **6.05×** (up to **28.1×** 1%-swapped Floats, **16.1×** random Floats, **9.04×** random ints) | **1.41×** | **139 / 29 / 0** |
 | `linux/x86_64` (Intel Xeon 8358) | **4.48×** (up to **33.4×** sorted Floats, **8.77×** random Floats, **4.15×** random ints) | **1.30×** | **130 / 38 / 0** |
 
 ---
