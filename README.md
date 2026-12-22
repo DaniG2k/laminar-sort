@@ -20,11 +20,16 @@ The name comes from the central idea: already-ordered stretches ("laminar runs")
 | `docs/theory.md` | Mathematical analysis: superscalar comparator network cost model, recursive pseudomedian comparison bound ($1.0000\,n\lg n + O(n)$), fat-on-demand multiset entropy bound, outlier-tolerant scanner guarantees, and worst-case $O(n \log n)$ proofs. |
 | `docs/spec.md` | Formal algorithm specification and complete sorting network listings ($n = 2..16$). |
 | `docs/benchmarks.md` | Paired interleaved benchmark results on `linux/amd64` (Intel Xeon Platinum 8358) and `darwin/arm64` (Apple M5 Pro). |
+| `docs/assets/` | Visual walkthrough diagram and synchronized animated comparison against `pdqsort`. |
 | `verify/` | Independent Python scripts proving every sorting network ($n = 2..16$) via the 0–1 principle and cross-checking `docs/spec.md` (with negative controls). |
 
 ---
 
 ## How it works
+
+![How Laminar Sort works — 4-stage visual walkthrough](docs/assets/laminar_diagram.png)
+
+![Laminar Sort vs pdqsort animated comparison](docs/assets/laminar_visual.gif)
 
 1. **Up-front `NaN` separation (floats):** For floating-point slices, `NaN` values are moved to the front once before sorting, preserving `NaN` payloads and signed zeros (`-0.0` / `+0.0`) while letting inner loops compile to branchless `FMIN`/`FMAX` (`arm64`) or `MINSD`/`MAXSD` (`amd64`).
 2. **Branchless sorting networks ($n \le 16$) and two-ended merge ($17 \le n \le 32$):** Small scalar inputs use minimal/best-known comparator networks with zero data-dependent branches; sizes 17–32 split into two networks and merge from both ends simultaneously. For key-value sorts (`sort_by` in CRuby PR #20921 and `LaminarSort.sort_by` here), inputs with $n \le 16$ use a stable insertion sort instead so ties stay in input order for backward compatibility with existing Ruby code.
