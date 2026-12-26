@@ -1,0 +1,129 @@
+\begin{thebibliography}{10}
+
+\bibitem{alexandrescu2020lomuto}
+Andrei Alexandrescu.
+\newblock Lomuto's comeback.
+\newblock \url{https://dlang.org/blog/2020/05/14/lomutos-comeback/}, 2020.
+
+\bibitem{axtmann2022ips4o}
+Michael Axtmann, Sascha Witt, Daniel Ferizovic, and Peter Sanders.
+\newblock Engineering in-place (shared-memory) sorting algorithms.
+\newblock {\em ACM Transactions on Parallel Computing}, 9(1):2:1--2:62, 2022.
+
+\bibitem{bentley1993engineering}
+Jon~L. Bentley and M.~Douglas McIlroy.
+\newblock Engineering a sort function.
+\newblock {\em Software: Practice and Experience}, 23(11):1249--1265, 1993.
+
+\bibitem{bergdoll2024driftsort}
+Lukas Bergdoll and Orson R.~L. Peters.
+\newblock {driftsort} and {ipnsort}: {R}ust standard library sorting algorithms
+  and \texttt{sort-research-rs}.
+\newblock \url{https://github.com/Voultapher/sort-research-rs}, 2024.
+
+\bibitem{bundala2014optimal}
+Daniel Bundala and Jakub Z{\'a}vodn{\'y}.
+\newblock Optimal sorting networks.
+\newblock In {\em Proceedings of the 8th International Conference on Language
+  and Automata Theory and Applications (LATA)}, volume 8370 of {\em LNCS},
+  pages 236--247. Springer, 2014.
+
+\bibitem{codish2014twentyfive}
+Michael Codish, Lu{\'\i}s Cruz-Filipe, Michael Frank, and Peter Schneider-Kamp.
+\newblock Twenty-five comparators is optimal when sorting nine inputs (and
+  twenty-nine for ten).
+\newblock In {\em Proceedings of the 26th IEEE International Conference on
+  Tools with Artificial Intelligence (ICTAI)}, pages 186--193, 2014.
+
+\bibitem{dobbelaere_networks}
+Bert Dobbelaere.
+\newblock Sorting networks: Smallest and fastest known sorting networks.
+\newblock \url{https://bertdobbelaere.github.io/sorting_networks.html}.
+\newblock Accessed 2026.
+
+\bibitem{edelkamp2019blockquicksort}
+Stefan Edelkamp and Armin Wei{\ss}.
+\newblock {BlockQuicksort}: Avoiding branch mispredictions in {Q}uicksort.
+\newblock {\em ACM Journal of Experimental Algorithmics}, 24(1):1.4:1--1.4:22,
+  2019.
+
+\bibitem{ernerfeldt2017dmsort}
+Emil Ernerfeldt.
+\newblock Drop-merge sort: A fast sorting algorithm for almost-sorted data.
+\newblock \url{https://github.com/emilk/drop-merge-sort}, 2017.
+
+\bibitem{graham1969bounds}
+Ronald~L. Graham.
+\newblock Bounds on multiprocessing timing anomalies.
+\newblock {\em SIAM Journal on Applied Mathematics}, 17(2):416--429, 1969.
+
+\bibitem{harder2020bosenelson}
+Jannis Harder.
+\newblock An answer to the {B}ose--{N}elson sorting problem for 11 and 12
+  channels.
+\newblock {\em arXiv preprint arXiv:2012.04400}, 2020.
+
+\bibitem{hwang1972merging}
+Frank~K. Hwang and Shen Lin.
+\newblock A simple algorithm for merging two disjoint linearly ordered sets.
+\newblock {\em SIAM Journal on Computing}, 1(1):31--39, 1972.
+
+\bibitem{knuth1998taocp3}
+Donald~E. Knuth.
+\newblock {\em The Art of Computer Programming, Volume 3: Sorting and
+  Searching}.
+\newblock Addison-Wesley, 2nd edition, 1998.
+
+\bibitem{martinez2001optimal}
+Conrado Mart{\'\i}nez and Salvador Roura.
+\newblock Optimal sampling strategies in {Q}uicksort and {Q}uickselect.
+\newblock {\em SIAM Journal on Computing}, 31(3):683--705, 2001.
+
+\bibitem{mcilroy1999killer}
+M.~Douglas McIlroy.
+\newblock A killer adversary for {Q}uicksort.
+\newblock {\em Software: Practice and Experience}, 29(4):341--344, 1999.
+
+\bibitem{munro2018powersort}
+J.~Ian Munro and Sebastian Wild.
+\newblock Nearly-optimal mergesorts: Fast, practical sorting methods that
+  optimally adapt to existing runs.
+\newblock In {\em Proceedings of the 26th Annual European Symposium on
+  Algorithms (ESA)}, volume 112 of {\em LIPIcs}, pages 63:1--63:16, 2018.
+
+\bibitem{musser1997introspective}
+David~R. Musser.
+\newblock Introspective sorting and selection algorithms.
+\newblock {\em Software: Practice and Experience}, 27(8):983--993, 1997.
+
+\bibitem{peters2021pdqsort}
+Orson R.~L. Peters.
+\newblock Pattern-defeating {Q}uicksort.
+\newblock {\em arXiv preprint arXiv:2106.05123}, 2021.
+
+\bibitem{peters2023glidesort}
+Orson R.~L. Peters.
+\newblock Glidesort: A novel stable sorting algorithm.
+\newblock \url{https://github.com/orlp/glidesort}, 2023.
+
+\bibitem{roura2001improved}
+Salvador Roura.
+\newblock Improved master theorems for divide-and-conquer recurrences.
+\newblock {\em Journal of the ACM}, 48(2):170--205, 2001.
+
+\bibitem{scandum2022crumsort}
+Igor van~den Hoven.
+\newblock Crumsort: An unstable in-place adaptive merge/quicksort.
+\newblock \url{https://github.com/scandum/crumsort}, 2022.
+
+\bibitem{wassenberg2022vqsort}
+Jan Wassenberg, Mark Blacher, Joachim Giesen, and Peter Sanders.
+\newblock Vectorized and performance-portable quicksort.
+\newblock {\em arXiv preprint arXiv:2205.05982}, 2022.
+
+\bibitem{wild2018quicksort}
+Sebastian Wild.
+\newblock Quicksort is optimal for many equal keys.
+\newblock {\em Algorithmica}, 80:2451--2473, 2018.
+
+\end{thebibliography}

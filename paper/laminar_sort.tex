@@ -1,0 +1,524 @@
+\ifx\XeTeXversion\undefined\pdfoutput=1\fi
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\usepackage[nameinlink,noabbrev]{cleveref}
+
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\lgb}{\lg}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\Order}{\mathcal{O}}
+\newcommand{\TSmall}{T_{\mathrm{small}}}
+\newcommand{\Lmin}{L_{\min}}
+\newcommand{\Lstride}{L_{\mathrm{stride}}}
+
+\title{\textbf{Laminar Sort: Outlier-Tolerant Adaptive Sorting with Multi-Chain Co-Rank Merging}}
+
+\author{
+  Daniele Pestilli\\
+  \texttt{byakugan.87@gmail.com}\\
+  \small\url{https://github.com/DaniG2k/laminar-sort}
+}
+
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+General-purpose scalar comparison sorts still trade off speed across common input families. Branchless quicksorts such as \texttt{ipnsort} and \texttt{pdqsort} are fast on random data but do not merge multiple runs; run-adaptive hybrids such as \texttt{driftsort} and \texttt{glidesort} exploit strict runs through Powersort but fall back to $\Theta(n \log n)$ partitioning when $1\text{--}5\%$ of elements are perturbed; and drop-merge sort (\texttt{dmsort}) handles scattered outliers on ascending sequences but slows down sharply on reversed and multi-run inputs.
+
+We describe \emph{Laminar Sort}, an unstable, worst-case $\Order(n \log n)$ comparison sort built around a simple out-of-order execution model. First, an in-place \emph{lagged-pop run scanner} extracts weakly ascending or descending runs while peeling isolated and clustered outliers into one contiguous pocket without rescanning. An exponential probe stride bounds its random-input cost to $\Order(n^{1/3})$ probes, a potential invariant bounds dropped elements by $3K$ for $K$ outliers, and the scanner can also be placed in front of existing sorts. Second, a \emph{$k$-chain co-rank merge} breaks the serial cursor-update latency chain of branchless merging using only $\min(n_l, n_r) \le \lfloor n/2 \rfloor$ scratch (with a zero-heap co-rank fallback), while two-sided galloping gives $\Order(n(1 + \min(H, \lg r)))$ expected comparisons. Third, the unsorted core combines size-optimal sorting networks ($n \le 16$) and multi-network leaves ($n \le 64$), recursive median-of-3 pivot sampling of size $\Theta(n^{0.5753})$ ($1.000\,n\lg n + \Order(n)$ expected random comparisons), $2\times$ unrolled cyclic Lomuto partitioning, and \emph{Rule~C} equal-key stripping with an $\Order(n(1+H))$ entropy bound.
+
+In \texttt{sort-research-rs} on Apple M5 Pro (\texttt{darwin/arm64}, Clang~21) and AMD Ryzen~5 PRO~6650H (\texttt{linux/amd64}, GCC~15.3), our C++20 implementation passes all 272 FFI-supported tests and achieves the lowest 12-pattern \texttt{u64} ($n = 10^6$) geometric mean on both machines: $1.10\text{ ns/elem}$ on ARM64 ($1.75\times$ faster than \texttt{glidesort}, $2.25\times$ faster than \texttt{driftsort}, $3.28\times$ faster than \texttt{ipnsort}) and $1.94\text{ ns/elem}$ on x86-64 ($1.30\times$ faster than \texttt{glidesort}, $2.07\times$ faster than \texttt{driftsort}, $2.47\times$ faster than \texttt{ipnsort}). Wrapping stock \texttt{ipnsort} with our standalone scanner speeds it up by $3.63{\times}\text{--}3.73{\times}$ across a 9-pattern suite while adding under $2\%$ overhead on random input. Ports to Go (\texttt{slices.Sort}, zero allocations) and CRuby (\texttt{Array\#sort}) measure $4.18\times$ and $4.48{\times}\text{--}6.05{\times}$ geometric-mean speedups over their standard libraries.
+\end{abstract}
+
+\noindent\textbf{Tool Disclosure.} Large language models were used as engineering assistants during design exploration, proof checking, implementation, and benchmark scripting. The author verified and takes full responsibility for all proofs, code, and measurements. Every sorting network ($n \le 16$) is independently machine-checked via exhaustive 0--1 verification, and all timings come from physical Apple Silicon, AMD Ryzen, and Intel Xeon hardware using a public reproduction kit.
+
+\section{Introduction}
+\label{sec:intro}
+
+Although SIMD-specialized sorts such as \texttt{vqsort}~\cite{wassenberg2022vqsort} are very fast on primitive numeric arrays when vector instructions are available, language standard libraries still depend on a portable \emph{scalar comparison sort} that works with arbitrary strict weak orders, user comparators, and generic iterators.
+
+Recent scalar comparison sorts have improved mostly along three separate lines:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \emph{Branchless quicksort and small networks.} BlockQuicksort~\cite{edelkamp2019blockquicksort}, \texttt{pdqsort}~\cite{peters2021pdqsort}, and \texttt{ipnsort}~\cite{bergdoll2024driftsort} (using cyclic branchless Lomuto partitioning~\cite{alexandrescu2020lomuto} and small sorting networks) avoid data-dependent branch mispredictions on random inputs. Because \texttt{ipnsort} does not merge natural runs, inputs with a sorted prefix (\texttt{random\_s95}), concatenated runs (\texttt{pipe\_organ}, \texttt{saw\_ascending}), or mild perturbations still pay full $\Theta(n\log n)$ partitioning.
+  \item \emph{Run-adaptive hybrids.} Powersort~\cite{munro2018powersort}, \texttt{glidesort}~\cite{peters2023glidesort}, and \texttt{driftsort}~\cite{bergdoll2024driftsort} combine nearly optimal run merging with quicksort for unsorted gaps. Strict run detection, however, breaks down when even $1\%$ of elements are overwritten or swapped: at $n = 10^6$, a $1\%$ corruption rate leaves an average strict run length near $100$, below typical acceptance thresholds, so both sorts fall back to unstructured sorting.
+  \item \emph{Outlier-filtering sorts.} Drop-merge sort (\texttt{dmsort})~\cite{ernerfeldt2017dmsort} extracts out-of-order items from an ascending sequence into a side buffer, sorts them, and merges them back. It is fast on slightly perturbed ascending inputs, but it does not handle descending runs or multi-run structures well and slows down substantially on reversed, organ-pipe, and sawtooth inputs.
+\end{enumerate}
+
+Laminar Sort puts these pieces under one roof: ordered stretches pass through with minimal work (``laminar'' runs), while disordered regions (``turbulent'' gaps) go to a branchless quicksort core (\Cref{fig:architecture}). Each design choice comes from a concrete cost model rather than ad-hoc tuning.
+
+\paragraph{Contributions.}
+\begin{itemize}[leftmargin=*,nosep]
+  \item \emph{Kernel objective and leaf threshold (\Cref{sec:kernels}).} We give a makespan bound (\Cref{thm:makespan}) and a throughput-dominance argument (\Cref{prop:throughput}) showing that leaf sorting networks in quicksort are dataflow sinks whose steady-state cost is governed by comparator count $S$, not depth $D$, and we derive a reorder-buffer bound for hybrid network-and-merge leaves up to $n \le 64$.
+  \item \emph{Optimal recursive median-of-3 sampling and Rule~C (\Cref{sec:core}).} We derive the exact rank distribution, tail bound, variance contraction ($\to 4/9$), and optimal sample size $k^*(n) = \Theta(n^{0.5753})$ for recursive median-of-3 pivots (\Cref{thm:opt-sample}), giving $1.000\,n\lg n + \Order(n)$ expected random comparisons. Pairing this with \emph{Rule~C} (stripping pivot-equal elements whenever the left partition has size $< \lfloor s/8 \rfloor$) yields a short $\Order(n(1+H))$ expected comparison proof (\Cref{thm:core-entropy}) and a $6.672\,n\lg n + \Order(n)$ worst-case potential bound (\Cref{thm:core-wc}).
+  \item \emph{In-place lagged-pop run scanner (\Cref{sec:scanner}).} A single-pass filter extracts weakly ascending or descending runs while collecting isolated and clustered outliers into one contiguous in-place pocket without rescanning. We prove that at most $3K$ elements are dropped for $K$ outliers, that the chain-underflow guard is redundant ($w - i \ge 6$, \Cref{lem:pop-guard}), that a single chain finishes in $n + \Order(1 + K\lg n)$ comparisons under local density bounds (\Cref{thm:single-chain}), and that an exponential probe stride keeps random-input scanning to $\Order(n^{1/3})$ probes (\Cref{thm:scanner-random}). In \Cref{sec:eval-ablation}, placing this scanner in front of stock \texttt{ipnsort} yields a $3.63{\times}\text{--}3.73{\times}$ speedup.
+  \item \emph{$k$-chain co-rank merge and whole-sort bounds (\Cref{sec:merge}).} Standard branchless merges are limited by a $\lambda \approx 6\text{--}7$ cycle cursor-update dependency chain. Copying only the shorter run into $\min(n_l, n_r) \le \lfloor n/2 \rfloor$ scratch, splitting via $k-1$ co-rank cuts, and pre-shifting the longer run's segments in place lets $k$ lookahead chains run independently without overwrite hazards (\Cref{thm:kchain}). Adding two-sided galloping yields $\Order(n(1 + \min(H, \lg r)))$ expected comparisons for the full algorithm (\Cref{thm:whole-entropy}), and a zero-heap co-rank fallback preserves $\Order(n \log n)$ worst-case time if allocation fails (\Cref{thm:whole}).
+  \item \emph{Evaluation across ARM64, x86-64, and language runtimes (\Cref{sec:eval}).} We benchmark the C++20 implementation in \texttt{sort-research-rs} on Apple M5 Pro and AMD Ryzen~5 PRO~6650H across types and sizes, including the cases where \texttt{ipnsort} or \texttt{glidesort} is faster, and summarize our Go and CRuby ports.
+\end{itemize}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figures/laminar_diagram.png}
+  \caption{End-to-end trace of Laminar Sort v2 on a 96-element noisy two-ramp input with isolated and clustered outliers: (01) input ramps with clustered spikes; (02) single-pass lagged-pop scan peeling outliers into contiguous in-place pockets; (03) block-skip sparse fold and 4-chain co-rank merge in $\le n/2$ scratch; (04) completed sort in 393 comparisons versus 788 for \texttt{pdqsort}.}
+  \label{fig:architecture}
+\end{figure}
+
+\paragraph{Related work.}
+Laminar Sort builds directly on existing ideas: Knuth~\cite{knuth1998taocp3}, Codish et~al.~\cite{codish2014twentyfive}, Harder~\cite{harder2020bosenelson}, Bundala and Z{\'a}vodn{\'y}~\cite{bundala2014optimal}, and Dobbelaere's catalogue~\cite{dobbelaere_networks} for sorting networks; Bentley and McIlroy~\cite{bentley1993engineering} and Mart{\'\i}nez and Roura~\cite{martinez2001optimal} for pivot sampling; Musser~\cite{musser1997introspective}, McIlroy~\cite{mcilroy1999killer}, Wild~\cite{wild2018quicksort}, Axtmann et~al.~\cite{axtmann2022ips4o}, Peters~\cite{peters2021pdqsort,peters2023glidesort}, Alexandrescu~\cite{alexandrescu2020lomuto}, and Bergdoll and Peters~\cite{bergdoll2024driftsort} for introspective branchless quicksort, equal-key bounds, sample-sort engineering, and run hybrids; Munro and Wild~\cite{munro2018powersort} for Powersort; Hwang and Lin~\cite{hwang1972merging} for binary merging; and Ernerfeldt~\cite{ernerfeldt2017dmsort} for drop-style outlier filtering.
+
+\section{Execution Model and Small-Input Kernels}
+\label{sec:kernels}
+
+\subsection{Out-of-Order Cost Model}
+Let $n$ be the input length, $\lg = \log_2$, and $<$ a strict weak order. For a multiset with value multiplicities $n_v$, define the Shannon entropy $H = \sum_v (n_v/n)\lg(n/n_v)$, and let $r$ be the number of maximal weakly monotone runs (direction determined by the first strict inequality).
+
+On an out-of-order core sustaining $W$ $\mu$ops/cycle with reorder-buffer (ROB) size $R$, a branch-free code block of $U$ $\mu$ops whose longest loop-carried dependency chain has latency $\Lambda$ takes
+\begin{equation}
+  T_{\mathrm{block}} = \max(U/W,\, \Lambda_{\mathrm{eff}}) + c_{\mathrm{mis}}\cdot\#\mathrm{mis} + c_{\mathrm{cache}}\cdot\#\mathrm{miss},
+  \label{eq:cost-model}
+\end{equation}
+where $\Lambda_{\mathrm{eff}} = \Lambda$ when the chain outlives the window ($W\Lambda > R$) and is otherwise hidden by overlap with independent instructions. In this model, leaf kernels are throughput-bound ($U/W$), cyclic Lomuto passes are store-bandwidth-bound, and standard branchless merges are latency-bound ($\Lambda$).
+
+\subsection{Size-Optimal Sorting Networks (\texorpdfstring{$n \le 16$}{n <= 16})}
+A compare-exchange $(a, b)$ computes $c = (x_b < x_a)$ and two conditional selects: $3$ $\mu$ops, latency $2$ cycles, and no branch. A network with $S$ comparators and depth $D$ is a DAG of $3S$ $\mu$ops with longest path $2D$.
+
+\begin{theorem}[Makespan sandwich]
+\label{thm:makespan}
+On a $W$-wide core, the minimum time $T_W$ to evaluate an $(S, D)$ comparator network satisfies
+\[
+  \max\bigl(\lceil 3S/W \rceil,\, 2D\bigr) \le T_W \le \lceil 3S/W \rceil + 2D.
+\]
+\end{theorem}
+\begin{proof}
+Total work $3S$ at width $W$ and critical path $2D$ give the lower bounds. For the upper bound, Graham's list-scheduling argument~\cite{graham1969bounds} splits cycles of any greedy schedule into full cycles ($W$ $\mu$ops issued, at most $\lfloor 3S/W \rfloor$) and partial cycles (every ready $\mu$op issues, shortening the longest remaining path by $1$, at most $2D$).
+\end{proof}
+
+\begin{proposition}[Throughput dominance]
+\label{prop:throughput}
+In quicksort, leaf outputs are stored back to memory and never feed later control flow or partition cursors. Whenever $W(\ell_{\mathrm{load}} + 2D + \ell_{\mathrm{store}}) \le R$, consecutive leaves overlap in the ROB and the steady-state cost of a leaf is $(3S + 2n)/W$ cycles, independent of $D$.
+\end{proposition}
+
+At $n = 16$ ($S = 60, D = 10$), $W(4 + 20 + 1) = 200 \ll R \approx 600$ on wide cores. We therefore use \emph{size-optimal} (minimum-$S$) networks, breaking ties by $D$: proven minimal for $n \le 12$~\cite{knuth1998taocp3,codish2014twentyfive,harder2020bosenelson} and best known through $n = 16$ (Green's 60-comparator network~\cite{knuth1998taocp3,dobbelaere_networks}). Our verification script checks all 21 networks (15 primary plus 6 depth-oriented alternatives) on all $2^n$ binary inputs via the 0--1 principle, and rejects all 692 single-comparator deletion mutants as a negative control.
+
+\subsection{Multi-Network Leaves (\texorpdfstring{$17 \le n \le 64$}{17 <= n <= 64})}
+Above $n = 16$, pure networks spill registers and use noticeably more comparisons than merging (for example, $185$ vs.\ $152$ at $n = 32$). For $17 \le n \le 32$, we sort the halves $\lfloor n/2 \rfloor$ and $\lceil n/2 \rceil$ with networks into a stack buffer and merge them back with a branchless bidirectional merge (one chain takes the smallest $\lfloor n/2 \rfloor$ items from the fronts, an independent chain takes the largest $\lfloor n/2 \rfloor$ from the backs, using $2\lfloor n/2 \rfloor$ comparisons). With two chains of $\lfloor n/2 \rfloor$ steps of latency $\lambda \approx 6$ cycles, the leaf fits inside the ROB while $3nW \le R$, giving $n \le R/(3W) \approx 25\text{--}32$. For cheap comparators on trivially copyable keys up to $16$ bytes, v2 extends leaves to $33 \le n \le 64$ via four networks of $\le 16$ items and three bidirectional merges in a 64-element stack buffer, saving one full partition level.
+
+\section{Branchless Quicksort Core}
+\label{sec:core}
+
+\subsection{\texorpdfstring{2$\times$}{2x} Unrolled Cyclic Lomuto Partitioning}
+The fast-path core uses $2\times$ unrolled cyclic branchless Lomuto partitioning~\cite{alexandrescu2020lomuto,bergdoll2024driftsort}: one forward scan with a travelling hole and a write cursor incremented by the comparison bit. Its only loop-carried dependency is a 1-cycle integer add, so it is bounded by store throughput ($2$ stores/element, $\approx 0.28\text{ ns/elem}$ in L1 and $0.36\text{ ns/elem}$ in L2 on Apple M5 Pro). Two alternatives tested negatively on the same hardware: a single-store bidirectional ``gap'' partition was $10\text{--}50\%$ slower because store addresses depend on a select and block switching adds overhead, and a two-chain Lomuto partition did not beat one stream since the loop is already store-limited.
+
+\subsection{Sublinear Recursive Median-of-3 Pivot Sampling}
+On a subarray of size $s$, the pivot is the recursive pseudomedian of $k = 3^h$ independent uniform samples: $h = 0$ is one sample, and level $h$ is the branchless median of three independent level-$(h-1)$ pseudomedians. Let $X_h \in [0, 1]$ be the pivot's relative rank and $g(p) = 3p^2 - 2p^3$.
+
+\begin{theorem}[Exact law, tail bound, and variance]
+\label{thm:pseudomedian}
+For distinct keys and any $h \ge 0$:
+\begin{enumerate}[label=(\roman*),leftmargin=*,nosep]
+  \item $\Prob[\mathrm{rank}(\mathrm{pivot}) \le j] = g^{\circ h}(j/s)$, where $g^{\circ h}$ is the $h$-fold iterate of $g$.
+  \item For every $\delta \le 1/3$, $\Prob[X_h \le \delta] \le (3\delta)^{2^h}/3$ (and symmetrically for $1 - X_h$).
+  \item The first four variances are $\tfrac{1}{12}, \tfrac{1}{20}, \tfrac{41}{1540}, \approx 0.013031$, and $\operatorname{Var}(X_{h+1})/\operatorname{Var}(X_h) \to 4/9$, giving
+  \[
+    \operatorname{Var}(X_h) = \Theta\!\left(k^{-\log_3(9/4)}\right) = \Theta\!\left(k^{-0.7381}\right).
+  \]
+\end{enumerate}
+For inputs with duplicates, any upward-closed value set $U$ satisfies $\Prob[\mathrm{pivot} \in U] = g^{\circ h}(|U|/s)$.
+\end{theorem}
+\begin{proof}
+(i) The median of three i.i.d.\ values with CDF $F$ is $\le t$ iff at least two are, yielding $3F^2(1-F) + F^3 = g(F)$.
+(ii) Since $g(p) \le 3p^2$, we have $3g(p) \le (3p)^2$; induction gives $3g^{\circ h}(\delta) \le (3\delta)^{2^h}$.
+(iii) Polynomial integration gives the exact low-$h$ variances; since $g(\tfrac{1}{2}) = \tfrac{1}{2}$ and $g'(\tfrac{1}{2}) = \tfrac{3}{2}$, deviations near $\tfrac{1}{2}$ shrink by $\tfrac{2}{3}$ per level and variances by $\tfrac{4}{9}$.
+\end{proof}
+
+Let $\varepsilon_h = 1 - \E[H_2(X_h)]$ be the per-level entropy loss, where $H_2$ is binary entropy. By Roura's continuous master theorem~\cite{roura2001improved}, fixed height $h$ gives leading coefficient $1/\E[H_2(X_h)]$, recovering $1.1883\,n\lg n$ ($h=1$) and $1.0880\,n\lg n$ ($h=2$), with $\varepsilon_h \approx 0.467\cdot(4/9)^h$.
+
+\begin{theorem}[Optimal sublinear sample size]
+\label{thm:opt-sample}
+Let $a$ be the per-element partition cost, $b$ the per-sample cost ($1.5$ comparisons, one random load, one PRNG step), and $\beta = b/a$. The local excess cost over $a n \lg n$ at a node of size $n$ is $J_n(h) = a n \varepsilon_h + b \cdot 3^h$. Then $J_n(h+1) < J_n(h)$ iff $n > n_h := 2\beta \cdot 3^h / (\varepsilon_h - \varepsilon_{h+1})$, with $n_{h+1}/n_h \to 27/4$. The optimal height $h^*(n) = \#\{j \ge 0 : n > n_j\}$ satisfies
+\[
+  k^*(n) = 3^{h^*(n)} = \Theta\!\left(n^{\log 3 / \log(27/4)}\right) = \Theta(n^{0.5753}),
+\]
+and the resulting quicksort performs $1.000\,n\lg n + \Order(n)$ expected comparisons on random permutations, beating fixed median-of-3 and Tukey's ninther by $\Theta(n\lg n)$.
+\end{theorem}
+\begin{proof}
+Putting $T(m) = a m \lg m + R(m)$ into $T(n) = a n + b k + \E[T(X n) + T((1-X)n)]$ gives $R(n) = J_n(h) + \E[R(X n) + R((1-X)n)]$. With $\alpha = \log_3 3 / \log_3(27/4) \approx 0.5753$, $J_m(h^*(m)) \le A m^\alpha$ for a constant $A$. By strict concavity of $t \mapsto t^\alpha$ on $(0,1)$, $\mu_\alpha := \inf_{h \ge 1} \E[X_h^\alpha + (1 - X_h)^\alpha] > 1.27 > 1$. Choosing $D \ge A/(\mu_\alpha - 1)$ and $C$ large enough for $m \le \TSmall$, induction gives $R(m) \le C m - D m^\alpha = \Order(m)$. Rule~C (firing with probability $g^{\circ h}(1/8)$ on distinct keys) and the heapsort fallback (\Cref{prop:budget}) preserve the $1.000\,n\lg n + \Order(n)$ bound.
+\end{proof}
+
+With $\beta = 2$, $h^*$ steps up at $n \in \{154, 850, 5178, 33294, 219786, 1468736, 9869574, \ldots\}$. Below $2^{16}$, v2 packs three 16-bit sample indices into one 64-bit word per PRNG draw. On random \texttt{u64} at $n = 10^6$, Laminar performs $20.55n = 1.031\,n\lg n$ comparisons (compared with $22.14n$ for \texttt{pdqsort} and $22.10n$ for libc++).
+
+\subsection{Rule~C: Fat-on-Demand Equal-Key Stripping}
+At a node of size $s$ with pivot $u$, two rules decide whether to strip elements equal to $u$:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \emph{Rule~A (ancestor equality~\cite{peters2021pdqsort}).} If $u$ is not greater than the pivot of the nearest ancestor on whose right branch this subarray lies, partition once by $\neg(u < x)$ into $[=u][>u]$ and continue only on $[>u]$.
+  \item \emph{Rule~C (imbalance strip, new).} Otherwise partition by $x < u$. If the left side has fewer than $\lfloor s/8 \rfloor$ elements, immediately partition the right side by $\neg(u < x)$ so that $[=u]$ is final.
+\end{itemize}
+A split is \emph{bad} if the largest remaining child exceeds $s - \lfloor s/8 \rfloor$. Each top-level call starts with a bad-split budget of $\lfloor \lg m \rfloor + 1$; hitting $0$ above $\TSmall$ switches to heapsort~\cite{musser1997introspective}.
+
+\begin{lemma}[Central pivots shrink all subproblems]
+\label{lem:central}
+Let $\mathrm{lt}, \mathrm{eq}, \mathrm{gt}$ be the counts of elements $<u$, $=u$, and $>u$. If $\mathrm{lt} \le \frac{3}{4}s$ and $\mathrm{gt} \le \frac{3}{4}s$, then after the round every element is either final or in a child of size at most $\frac{7}{8}s$.
+\end{lemma}
+\begin{proof}
+Under Rule~A, equals are final and the remaining child has size $\mathrm{gt} \le \frac{3}{4}s$. Otherwise, if $\mathrm{lt} < \lfloor s/8 \rfloor$, Rule~C finalizes equals and leaves children of sizes $\mathrm{lt} < s/8$ and $\mathrm{gt} \le \frac{3}{4}s$. If $\mathrm{lt} \ge \lfloor s/8 \rfloor$, the children have sizes $\mathrm{lt} \le \frac{3}{4}s$ and $s - 1 - \mathrm{lt} \le \frac{7}{8}s$.
+\end{proof}
+
+\begin{theorem}[Core entropy adaptivity]
+\label{thm:core-entropy}
+For every input of size $n$ with Shannon entropy $H$, the unbudgeted core performs at most $16.1\,nH + 31.1\,n$ comparisons in expectation.
+\end{theorem}
+\begin{proof}
+By the duplicate remark in \Cref{thm:pseudomedian}, each round on $s > 32$ elements is central ($\mathrm{lt}, \mathrm{gt} \le \frac{3}{4}s$) with probability $\pi \ge 1 - 2g(1/4) = 0.6875$, independent of past rounds. Fix a key $v$ with multiplicity $m = n_v$, and order its copies $x_1, \ldots, x_m$ by the order in which they become final (as pivot, via Rule~A/C, or inside a leaf). When $x_i$ becomes final, $x_i, \ldots, x_m$ still sit in the same subarray (size $\ge m - i + 1$), so by \Cref{lem:central}, $x_i$ sees at most $\log_{8/7}(n/(m-i+1)) + 1$ central rounds. Summing over $i$ (using $m! \ge (m/e)^m$) and over $v$ gives at most $n(H/\lg(8/7) + \log_{8/7} e + 1) \le n(5.19 H + 8.49)$ central element-round incidences on every sample path. Optional stopping on the submartingale $(\text{central rounds up to } t) - \pi t$ multiplies expected incidences by at most $1/\pi$. Because each fast-path round costs at most $2.13s$ comparisons and leaves cost at most $4.75$ comparisons/element, total expected comparisons are at most $(2.13/0.6875)n(5.19 H + 8.49) + 4.75n \le 16.1\,nH + 31.1\,n$.
+\end{proof}
+
+\begin{proposition}[Fallback budget overhead]
+\label{prop:budget}
+Adding the bad-split budget $\lfloor \lg n \rfloor + 1$ raises expected comparisons over \Cref{thm:core-entropy} by at most $\Order(n^{0.74}\lg n)$.
+\end{proposition}
+\begin{proof}
+A round is bad only when $\mathrm{lt} > s - \lfloor s/8 \rfloor$ or $\mathrm{gt} > s - \lfloor s/8 \rfloor$, which has probability at most $p = 2g(1/8) = 11/128 \approx 0.0859$. An element's root-to-leaf path has at most $G \le 5.1909\lg n$ good rounds, so exhausting $B = \lfloor \lg n \rfloor + 1$ requires a bad fraction $\ge B/(B+G) \ge 0.1615 > p$. By Chernoff's inequality this occurs with probability $\le \exp(-(B+G)D(0.1615 \,\|\, 0.08594)) \le n^{-0.26}$, adding at most $2\lg n$ heapsort comparisons per affected element.
+\end{proof}
+
+\begin{theorem}[Core worst-case bound and stack depth]
+\label{thm:core-wc}
+For every input and strict weak order, the fast-path core performs at most $6.672\,n\lg n + \Order(n)$ comparisons ($6.86\,n\lg n + \Order(n)$ generic), $\Order(n \log n)$ moves, and uses at most $\lfloor \lg n \rfloor$ recursion frames plus $\log_3 n$ pivot frames and a leaf buffer of at most $64$ elements.
+\end{theorem}
+\begin{proof}
+Assign potential $\Phi(s) = s\lg s$ to each active subarray. For every good split of $s \ge 33$, $\lfloor s/8 \rfloor / s \ge 4/39 > 0.1$, so every child has size at most $0.9s$ and $\Phi(s) - \Phi(l) - \Phi(r) \ge H_2(0.1)\,s \approx 0.468996\,s$. Good rounds and terminal heapsorts (cost $\le 2.13s$) are paid by $(2.13 / H_2(0.1))\,n\lg n \approx 4.542\,n\lg n$. Bad rounds decrement the budget across at most $\lfloor \lg n \rfloor + 1$ levels, adding at most $2.13\,n(\lfloor \lg n \rfloor + 1)$. Summing gives $6.672\,n\lg n + \Order(n)$. Recursing on the smaller side and looping on the larger bounds stack depth by $\lfloor \lg n \rfloor$.
+\end{proof}
+
+\section{Lagged-Pop Outlier-Tolerant Run Scanner}
+\label{sec:scanner}
+
+Because cyclic Lomuto scrambles existing order on the ``$\ge$'' side, presortedness is detected once at the top level. A single left-to-right pass cuts the input into \emph{sorted} (\textbf{S}, ascending after reversing weakly descending runs in place) and \emph{unsorted} (\textbf{U}) pieces, merged via a Powersort stack~\cite{munro2018powersort}.
+
+\subsection{Probing and Random-Input Overhead}
+A probe at index $i$ runs four steps: (1) a branch-free \emph{prefilter} comparing the four adjacent pairs of $a[i..i+5)$ in both directions ($8$ comparisons), failing immediately if both a strict ascent and strict descent occur; (2) \emph{strict extension} of the maximal weakly monotone run (unrolled in 8-pair blocks for cheap comparators); (3) \emph{tolerant extension} (\Cref{alg:scan-chain}) whenever the strict run reaches length $\ge 8$; and (4) acceptance if the chain length is at least $\Lmin(n) = \max(32, \min(2\lfloor\sqrt{n}\rfloor, 256), \lfloor\sqrt{n}\rfloor/4)$.
+
+Laminar v2 separates the minimum accepted run length $\Lmin(n) = \Theta(\sqrt{n})$ from the probe stride on failed probes: starting at stride $8$, consecutive failed probes double the skip distance up to $\Lstride(n) = \max(32, \lfloor n^{1/3} \rfloor^2) = \Theta(n^{2/3})$. Adjacent \textbf{U} pieces concatenate logically at zero cost, so unstructured data becomes a single \textbf{U} piece sent straight to the core with no scratch allocation.
+
+\begin{theorem}[Random-input scanner overhead]
+\label{thm:scanner-random}
+On a uniformly random permutation of length $n$, the scanner performs at most $8.05$ comparisons per probe in expectation ($8.20$ with cheap-comparator 8-pair block extension) over at most $\lceil n/\Lstride \rceil + \lg(\Lstride/8) + 1 = \Order(n^{1/3})$ probes in total, and its only unpredictable branch is taken with probability $1/60$ per probe.
+\end{theorem}
+\begin{proof}
+Doubling from $8$ to $\Lstride$ takes at most $\lg(\Lstride/8)+1$ initial probes, followed by at most $\lceil n/\Lstride \rceil$ probes at full stride. Each probe spends $8$ prefilter comparisons and passes iff the first $5$ elements are monotone (probability $2/5! = 1/60$). Given that, scalar strict extension makes at most $\sum_{j \ge 5} 5!/j! + 1 < 2.2$ expected comparisons (an 8-pair block extension spends at most $8$ extra comparisons before scalar rechecking, adding $\le 8/60 \approx 0.133$). Reaching tolerant mode requires $8$ monotone elements (probability $2/8! < 5\cdot 10^{-5}$), contributing $o(1)$. Expected comparisons per probe are therefore $< 8 + 2.2/60 < 8.05$ (scalar) and $< 8 + (8+2.2)/60 \approx 8.17 < 8.20$ (block).
+\end{proof}
+
+At $n = 10^6$, this amounts to fewer than $900$ comparisons against $\approx 2 \times 10^7$ for the sort itself.
+
+\subsection{Lagged-Pop In-Place Outlier Extraction}
+Once a strict run $a[i..j)$ of length $\ge 8$ hits an out-of-order value, an outlier filter must handle two failure modes: an isolated small outlier should be skipped, whereas a large outlier mistakenly appended to the chain top would cause every following good element to look out of order. Fixed-depth backtracking handles single spikes but stalls on small clusters of $2\text{--}3$ consecutive spikes.
+
+\Cref{alg:scan-chain} avoids rescanning via \emph{lagged popping}. It keeps a chain write cursor $w$ (chain $a[i..w)$), read cursor $k$ (contiguous outlier pocket $a[w..k)$), record chain end $\mathrm{top}$, reject streak $r$, and non-progress counter $c$. When $x = a[k]$ breaks $\mathrm{tail}$, it first checks $\mathrm{prev} = a[w-2]$ to evict a single mistaken spike; if $x$ also breaks $\mathrm{prev}$ \emph{and} we are already in a reject streak ($r > 0$), it pops one element from the chain top ($w \gets w - 1$) and re-tests. A cluster of $m$ mistakenly accepted spikes is peeled off one element per reject as good elements arrive, while any spurious pops from a genuine run end are undone upon termination.
+
+\begin{algorithm}[t]
+\caption{\textsc{ScanChain}$(a, i, j, \mathrm{desc})$ --- In-place lagged-pop outlier-tolerant extension}
+\label{alg:scan-chain}
+\begin{algorithmic}[1]
+\Require Strict run $a[i..j)$ of length $j - i \ge 8$; direction predicate $\mathrm{follows}(x, y)$
+\State $w \gets j;\; k \gets j;\; \mathrm{top} \gets j;\; r \gets 0;\; c \gets 0$
+\State $\mathrm{prev} \gets a[w-2];\; \mathrm{tail} \gets a[w-1]$
+\While{$k < n$}
+  \State $x \gets a[k]$
+  \If{$\mathrm{follows}(x, \mathrm{tail})$}
+    \State $\mathrm{swap}(a[w], a[k]);\; w \gets w + 1;\; k \gets k + 1;\; r \gets 0$
+    \If{$w > \mathrm{top}$ \textbf{or} $\mathrm{strictly\_beyond}(x, \mathrm{prev})$} $c \gets 0$ \EndIf
+    \State $\mathrm{top} \gets \max(\mathrm{top}, w);\; \mathrm{prev} \gets \mathrm{tail};\; \mathrm{tail} \gets x$
+  \Else
+    \State $\mathrm{evict} \gets \mathrm{follows}(x, \mathrm{prev})$
+    \If{\textbf{not} $\mathrm{evict}$ \textbf{and} $r > 0$} \Comment{Lagged pop ($w - i \ge 6$ by \Cref{lem:pop-guard})}
+      \State $w \gets w - 1;\; \mathrm{tail} \gets \mathrm{prev};\; \mathrm{prev} \gets a[w - 2]$
+      \State $\mathrm{evict} \gets \mathrm{follows}(x, \mathrm{prev})$
+    \EndIf
+    \If{$\mathrm{evict}$}
+      \State $a[w-1] \gets x;\; a[k] \gets \mathrm{tail};\; \mathrm{tail} \gets x;\; r \gets 0$
+    \Else
+      \State $r \gets r + 1$
+    \EndIf
+    \State $k \gets k + 1;\; c \gets c + 1$
+    \If{$k - w > \lfloor (w - i)/2 \rfloor$ \textbf{or} $c = 32$}
+      \State $\mathrm{undo} \gets \max(r - 1, 0)$
+      \State \Return $\bigl(\min(w + \mathrm{undo},\, k - r),\; k - r\bigr)$
+    \EndIf
+  \EndIf
+\EndWhile
+\State \Return $(w, n)$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{lemma}[Pop-guard redundancy]
+\label{lem:pop-guard}
+Whenever \Cref{alg:scan-chain} executes line~13, $w - i \ge 6$. Hence the chain keeps at least two elements and $a[w-2]$ stays in bounds without an explicit check.
+\end{lemma}
+\begin{proof}
+Let $A, P, N$ count accepts, pops, and non-accept steps so far. Then $w = j + A - P$ and $k = j + A + N$, so $k - w = N + P$. Every pop starts with $r > 0$ (after at least one reject in the same streak) and is itself a non-accept step, so a streak with $q \ge 1$ pops contains $\ge q + 1$ non-accept steps; summing gives $N \ge P + 1$ once $P \ge 1$. Before the first pop ($P = 0$), $w - i \ge j - i \ge 8$. For a pop after $p \ge 1$ earlier pops, the previous step was a reject that did not stop the scan, so $w - i \ge 2(k - w) = 2(N + P) \ge 2(2p + 1) \ge 6$.
+\end{proof}
+
+\begin{theorem}[Drop-bound invariant and Single-Chain Theorem]
+\label{thm:single-chain}
+Fix any non-decreasing (or non-increasing) subsequence as \emph{good} and call the remaining $K$ elements \emph{bad}.
+\begin{enumerate}[label=(\roman*),leftmargin=*,nosep]
+  \item \emph{Drop bound.} Let $\beta$ count the bad elements sitting on top of the chain above the last accepted good element, and let $\Phi = 3\cdot\#\mathrm{bad} - \#\mathrm{dropped}$. Every step preserves $\Phi \ge g$, where $g = 0$ if $\beta = 0$, $2\beta$ if $r = 0$, and $2\beta - 1$ if $r > 0$. Therefore at most $3K$ elements are dropped.
+  \item \emph{Single-Chain Theorem.} Assume (a) the first $8$ elements are good and not all equal, (b) every prefix of length $m \ge 8$ has at most $m/9$ bad elements, and (c) every contiguous window of length $\ge 32$ is strictly less than $1/4$ bad. Then \Cref{alg:scan-chain} returns one \textbf{S} chain and at most $3K$ outliers, and Laminar Sort finishes in $n + \Order(1 + K\lg n)$ comparisons and $\Order(n + K\lg K)$ moves (with adequate scratch).
+\end{enumerate}
+\end{theorem}
+\begin{proof}
+(i) Checking each transition (good/bad $\times$ accept/evict/pop/reject) verifies $\Delta\Phi \ge \Delta g$: accepting a bad element adds $1$ to $\beta$ and $3 \ge 2$ to $\Phi$; popping a bad element drops $1$ element ($\Delta\Phi = -1$) while reducing $\beta$ by $1$ ($\Delta g \le -1$); rejecting a good element when $\beta = 0$ cannot happen because the chain top is good and precedes $x$.
+(ii) By (i) and (b), any prefix of length $m \ge 8$ drops at most $3(m/9) = m/3$ elements, leaving chain length $\ge 2m/3$, so the budget $k - w > \lfloor(w-i)/2\rfloor$ never trips. Suppose for contradiction that $c = 32$ trips. Since the last chain-length record ($w > \mathrm{top}$), accepts $\le$ pops, so that suffix has length at most its drops $\le 3b + 2\beta_0$. Extending back to the last good element accepted or evicting another adds at most $4b' - 2\beta_0$ (all intervening good elements were rejected). Their union has length $\le 4(b + b')$, contradicting (c). Sorting $\le 3K$ outliers takes $\Order(K\lg K)$ and block-skip sparse merging takes $\Order(K\lg(n/K) + K)$ comparisons and $\Order(n)$ moves.
+\end{proof}
+
+\begin{lemma}[Run adaptivity]
+\label{lem:run-adapt}
+Each element costs at most $8$ comparisons in a tolerant scan, and an opposite-direction canonical run contributes at most a constant $c_0 \le 2112$ outliers. With Powersort stack merging and the \emph{pristine-melt} rule (melting a pristine \textbf{S} run of length $s$ into an adjacent \textbf{U} run of length $u$, $m = s + u$, iff $s(\lfloor\lg m\rfloor + 1) < 3m$), Laminar Sort runs in $\Order(n + n\lg r)$ time and comparisons for every input with $r$ maximal weakly monotone runs.
+\end{lemma}
+
+Limiting melting to \emph{pristine} scanner runs ensures that every element is quicksorted at most once per allocation-state generation, keeping the entropy and worst-case proofs straightforward.
+
+\section{Multi-Chain Co-Rank Merge and Whole-Sort Bounds}
+\label{sec:merge}
+
+\subsection{In-Place-Shifted \texorpdfstring{$k$}{k}-Chain Co-Rank Merge}
+A standard branchless merge step (\texttt{c = (*r < *l); *out++ = c ? *r : *l; r += c; l += !c}) creates a loop-carried load $\to$ compare $\to$ add $\to$ load dependency chain of latency $\lambda \approx 6\text{--}7$ cycles. Running $k$ independent chains lowers latency to $\lambda/k$ per element, but na\"{\i}ve $k$-way merging needs a full-$n$ output buffer.
+
+\begin{theorem}[$k$-chain co-rank merge in $\min(n_l, n_r)$ scratch]
+\label{thm:kchain}
+Let $L, R$ be adjacent sorted runs with $n_l \le n_r$ and $m = n_l + n_r$. Copy $L$ into scratch $\mathrm{buf}[0..n_l)$ (using $\le \lfloor n/2 \rfloor$ scratch). Compute $k - 1$ monotone co-rank cuts $(i_p, j_p)$ with $i_p + j_p = p\lfloor m/k \rfloor$ via binary search in $\Order(k\lg n_l)$ comparisons. Shift each right segment $R[j_p..j_{p+1})$ right-to-left in place to $a[i_{p+1} + j_p ..)$ via \texttt{memmove}. Then run $k$ interleaved lookahead chains, chain $p$ merging $\mathrm{buf}[i_p..i_{p+1})$ with its shifted $R$ slice into $a[i_p + j_p .. i_{p+1} + j_{p+1})$. No chain overwrites unread data, and the effective latency drops to $\lambda / k$ per element.
+\end{theorem}
+\begin{proof}
+After chain $p$ takes $x$ left elements and $y$ right elements, its write cursor sits at $i_p + j_p + x + y$ while its right read cursor sits at $i_{p+1} + j_p + y$. Since $x \le i_{p+1} - i_p$, we have $i_p + j_p + x + y \le i_{p+1} + j_p + y$ throughout, and distinct chains write to disjoint intervals $[i_p + j_p, i_{p+1} + j_{p+1})$. When $n_r < n_l$, the symmetric right-to-left dual copies $R$ into scratch.
+\end{proof}
+
+We set $k = 4$ on 32-GPR ARM64 (fitting all four chain states in registers) and $k = 2$ on 16-GPR x86-64 (avoiding register spills), after trimming one-sided non-overlapping ends by binary search. When $n_r \ge 24\,n_l$ (outlier pockets), a block-skip sparse merge is used instead.
+
+\subsection{Two-Sided Galloping and Whole-Sort Entropy}
+Dense $k$-chain merges switch to exponential galloping after $128$ consecutive takes from one side; sparse merges do so after $32$.
+
+\begin{theorem}[Whole-sort entropy adaptivity]
+\label{thm:whole-entropy}
+With two-sided galloping enabled and independent uniform pivot sampling, Laminar Sort satisfies:
+\begin{enumerate}[label=(\roman*),leftmargin=*,nosep]
+  \item $\E[\text{comparisons}] = \Order\!\bigl(n(1 + \min(H, \lg r))\bigr)$;
+  \item $\E[\text{time and moves}] = \Order\!\bigl(n(1 + \min\{\lg r,\, H + H_p\})\bigr)$ with scratch, where $H_p$ is the piece-length entropy.
+\end{enumerate}
+\end{theorem}
+\begin{proof}[Proof sketch]
+In any merge, equal copies of value $v$ form one contiguous block per side. Emitting a block of length $g$ with galloping costs $\varphi(g) = \min(2g, c_0 + 2\lg(1+g))$, which is concave. At Powersort depth $d$ there are at most $2^d$ merges; by Jensen's inequality, value $v$ (multiplicity $n_v$) costs at most $\min(2n_v, 2^{d+1}\varphi(n_v/2^{d+1}))$ at depth $d$. Summing over $d$ gives $2n_v\lg(n/n_v) + \Order(n_v)$, and summing over $v$ gives $2nH + \Order(n)$ merge comparisons. Disjoint quicksorted \textbf{U} pieces satisfy $\sum_i |U_i|H(U_i) \le nH$ by conditional entropy, so \Cref{thm:core-entropy} adds $\Order(n(1+H))$ core comparisons. Combining with \Cref{lem:run-adapt} gives (i). Physical merges move $\Theta(M)$ elements with $M \le n(H_p + \Order(1))$, giving (ii). (An input of $n = r^3$ elements made of $r$ runs of $r^2/2$ zeros followed by $r^2/2$ ones has $H = 1$ yet moves $\Theta(n\lg r)$ elements across Powersort merges, showing the $H_p$ term is unavoidable for physical-merge moves.)
+\end{proof}
+
+\subsection{Zero-Heap Profile and Complete Worst-Case Theorem}
+When heap scratch is disabled (\texttt{sort\_no\_heap}) or allocation fails, the scanner raises $\Lmin = \max(32, \lfloor n/16 \rfloor)$ (at most $16$ runs) and merges use recursive co-rank half-split block exchanges backed by a small local stack buffer ($512$ elements on the fast path; up to $16\text{ KiB}$ generic).
+
+\begin{theorem}[Whole-algorithm worst-case guarantees]
+\label{thm:whole}
+For every input of length $n < 2^{62}$ and every strict weak order, Laminar Sort:
+\begin{enumerate}[label=(\roman*),leftmargin=*,nosep]
+  \item terminates with a sorted permutation of the input;
+  \item performs at most $14.4\,n\lg n + \Order(n)$ fast-path comparisons ($< 32\,n\lg n + \Order(n)$ by the looser height bound) and $\Order(n \log n)$ moves;
+  \item uses $\Order(\log n)$ stack space (at most $\lfloor\lg n\rfloor$ core frames, $\log_3 n$ pivot frames, a 66-entry Powersort stack via exact 128-bit scaled midpoints $\lfloor 2^{62}x/n \rfloor$, and at most a 64-element leaf buffer);
+  \item requests at most $\lfloor n/2 \rfloor$ elements of heap scratch lazily (only for physical merges), preserving (i)--(iii) on allocation failure.
+\end{enumerate}
+\end{theorem}
+\begin{proof}
+Every primitive permutes its range and maintains sortedness of \textbf{S} pieces. Because $\Lmin \ge 32$, Powersort merge volume is unconditionally $M \le n\lg n + \Order(n)$ (and $\le \frac{1}{2}n\lg n + \Order(n)$ asymptotically for $\Lmin = \Theta(\sqrt{n})$). Under pristine-melt, every element is quicksorted at most once before an allocation failure and at most once after it; by \Cref{thm:core-wc}, two generations plus merges cost at most $(2 \cdot 6.672 + 1)n\lg n + \Order(n) \approx 14.344\,n\lg n + \Order(n) < 14.4\,n\lg n + \Order(n)$.
+\end{proof}
+
+\section{Experimental Evaluation}
+\label{sec:eval}
+
+\subsection{Setup and Reproducibility}
+We evaluate our header-only C++20 implementation (\texttt{laminar::sort} and the zero-heap variant \texttt{sort\_no\_heap}) inside commit \texttt{09d4de4d} of \texttt{sort-research-rs}~\cite{bergdoll2024driftsort} via its C FFI harness. Baselines are \texttt{ipnsort}~\cite{bergdoll2024driftsort}, \texttt{driftsort} (Rust \texttt{std::slice::sort})~\cite{bergdoll2024driftsort}, \texttt{glidesort}~\cite{peters2023glidesort}, \texttt{dmsort}~\cite{ernerfeldt2017dmsort}, \texttt{crumsort}~\cite{scandum2022crumsort}, \texttt{pdqsort}~\cite{peters2021pdqsort}, and the host C++ \texttt{std::sort}. All scripts and wrappers live in \texttt{bench/sort-research-rs/} in the repository.
+
+Measurements were taken on two physical machines:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \textbf{ARM64:} Apple M5 Pro (\texttt{darwin/arm64}), Apple Clang~21 (\texttt{-O3 -std=c++20}, \texttt{libc++}), Rust~\texttt{1.100.0}.
+  \item \textbf{x86-64:} AMD Ryzen~5 PRO~6650H (Zen~3+, \texttt{linux/amd64}), Ubuntu GCC~15.3.0 (\texttt{-O3 -std=c++20}, \texttt{libstdc++}), Rust~\texttt{1.101.0}.
+\end{itemize}
+Both variants pass all 272 FFI-supported \texttt{sort-research-rs} tests (correctness, determinism, self-comparison, panic safety, and invalid comparators) on both machines, plus 2.7M C++ unit, fuzz, ASan/UBSan, and exception-sweep checks.
+
+\subsection{Headline 12-Pattern Comparison (\texorpdfstring{\texttt{u64}, $n = 10^6$}{u64, n = 10\textasciicircum 6})}
+\Cref{tab:sota-arm64,tab:sota-x86} report Criterion medians (15 samples, pinned core, fresh random inputs per batch) in ns/element; bold marks results within $1.5\%$ of the fastest algorithm.
+
+\begin{table}[t]
+\centering
+\caption{12-pattern \texttt{u64} ($n = 10^6$) timings on \textbf{Apple M5 Pro (\texttt{darwin/arm64}, Clang~21)} in ns/element (lower is better).}
+\label{tab:sota-arm64}
+\footnotesize
+\setlength{\tabcolsep}{2.8pt}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+Pattern & \textbf{Lam.~v2} & \textbf{Lam.~NH} & \texttt{ipnsort} & \texttt{driftsort} & \texttt{glidesort} & \texttt{dmsort} & \texttt{crumsort} & \texttt{pdqsort} & \texttt{libc++} \\
+\midrule
+\texttt{random}        & \textbf{7.41} & \textbf{7.40} & 8.31 & 10.43 & 9.54 & 8.85 & 9.00 & 15.93 & 14.67 \\
+\texttt{random\_z1}    & \textbf{5.22} & \textbf{5.29} & 5.61 &  6.52 & 6.92 & 6.24 & 5.97 &  9.54 &  9.26 \\
+\texttt{random\_d20}   & 1.94 & 1.95 & 1.94 & 2.00 & 2.89 & 2.52 & \textbf{1.87} & 2.92 & 3.72 \\
+\texttt{random\_p5}    & 1.14 & 1.28 & \textbf{1.06} & 1.21 & 2.88 & 1.79 & 6.50 & 1.39 & 1.40 \\
+\texttt{random\_s95}   & \textbf{0.96} & 1.88 & 9.50 & 2.59 & 1.75 & 8.27 & 2.76 & 13.40 & 13.60 \\
+\texttt{random\_s99}   & \textbf{0.49} & 0.94 & 8.85 & 2.20 & 1.59 & 6.88 & 1.17 & 10.96 & 11.74 \\
+\texttt{random\_m50}   & \textbf{0.62} & 2.02 & 9.71 & 2.14 & 0.93 & 6.90 & 2.44 & 15.37 & 28.36 \\
+\texttt{ascending}     & \textbf{0.10} & \textbf{0.10} & 0.23 & 0.24 & 0.24 & 0.70 & \textbf{0.10} & 0.51 & 0.68 \\
+\texttt{descending}    & 0.25 & 0.25 & 0.34 & 0.34 & 0.34 & 8.29 & \textbf{0.22} & 0.87 & 1.16 \\
+\texttt{pipe\_organ}   & \textbf{0.75} & 2.17 & 9.84 & 4.08 & 2.03 & 16.89 & 5.60 & 15.59 & 32.77 \\
+\texttt{saw\_ascending}& \textbf{2.45} & 7.77 & 9.10 & 8.81 & 3.23 & 9.52 & 11.54 & 16.40 & 16.43 \\
+\texttt{saws\_long}    & \textbf{2.70} & 7.76 & 8.97 & 8.82 & 3.34 & 9.42 & 11.63 & 16.29 & 16.26 \\
+\midrule
+\textbf{Geomean (12)}  & \textbf{1.10} & 1.80 & 3.61 & 2.47 & 1.92 & 5.55 & 2.57 & 6.09 & 7.28 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{12-pattern \texttt{u64} ($n = 10^6$) timings on \textbf{AMD Ryzen~5 PRO~6650H (\texttt{linux/amd64}, GCC~15.3)} in ns/element (lower is better).}
+\label{tab:sota-x86}
+\footnotesize
+\setlength{\tabcolsep}{2.1pt}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+Pattern & \textbf{Lam.~v2} & \textbf{Lam.~NH} & \texttt{ipnsort} & \texttt{driftsort} & \texttt{glidesort} & \texttt{dmsort} & \texttt{crumsort} & \texttt{pdqsort} & \texttt{libstdc++} \\
+\midrule
+\texttt{random}        & 12.41 & 12.40 & \textbf{11.56} & 20.17 & 16.19 & 12.41 & 14.46 & 19.51 & 47.90 \\
+\texttt{random\_z1}    &  8.17 &  8.19 & \textbf{7.64}  & 14.25 & 11.76 &  8.50 &  9.33 & 11.48 & 35.39 \\
+\texttt{random\_d20}   & \textbf{2.60} & \textbf{2.60} & \textbf{2.57} & 7.35 & 4.77 & 3.47 & 2.83 & 3.50 & 17.81 \\
+\texttt{random\_p5}    &  2.14 &  2.36 & \textbf{1.54}  &  6.32 &  4.47 &  2.50 &  6.78 &  1.65 &  8.88 \\
+\texttt{random\_s95}   & \textbf{1.72} & 2.77 & 12.37 & 3.20 & 2.12 & 11.13 & 3.71 & 16.36 & 24.43 \\
+\texttt{random\_s99}   & \textbf{0.80} & 1.46 & 11.76 & 2.45 & 1.75 &  9.56 & 1.62 & 13.64 & 34.51 \\
+\texttt{random\_m50}   &  1.28 & 2.93 & 13.52 & 2.60 & \textbf{1.06} &  9.44 & 3.04 & 20.06 & 47.72 \\
+\texttt{ascending}     &  0.24 & 0.26 &  0.26 & 0.29 & 0.29 &  1.12 & \textbf{0.20} & 0.51 & 7.04 \\
+\texttt{descending}    &  0.40 & 0.39 &  0.41 & 0.42 & 0.42 & 11.80 & \textbf{0.33} & 1.11 & 4.84 \\
+\texttt{pipe\_organ}   & \textbf{1.39} & 3.23 & 14.17 & 5.67 & 2.64 & 22.12 & 7.64 & 20.03 & 48.51 \\
+\texttt{saw\_ascending}&  4.52 & 12.72 & 12.00 & 9.61 & \textbf{3.57} & 12.41 & 14.62 & 20.77 & 24.46 \\
+\texttt{saws\_long}    &  4.60 & 12.73 & 11.99 & 9.76 & \textbf{3.68} & 12.53 & 14.80 & 20.85 & 24.55 \\
+\midrule
+\textbf{Geomean (12)}  & \textbf{1.94} & 2.92 & 4.80 & 4.02 & 2.53 & 7.68 & 3.62 & 7.44 & 21.67 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On Apple M5 Pro, Laminar v2 is fastest on $9$ of $12$ patterns with a $1.10\text{ ns/elem}$ geometric mean ($1.75\times$ ahead of \texttt{glidesort}, $2.25\times$ ahead of \texttt{driftsort}, $3.28\times$ ahead of \texttt{ipnsort}, and $6.62\times$ ahead of \texttt{libc++}); even zero-heap Laminar ($1.80\text{ ns}$) is ahead of all baselines. On AMD Ryzen~5 PRO~6650H under GCC~15.3, Laminar v2 again has the lowest geometric mean at $1.94\text{ ns/elem}$ ($1.30\times$ ahead of \texttt{glidesort}, $1.87\times$ ahead of \texttt{crumsort}, $2.07\times$ ahead of \texttt{driftsort}, $2.47\times$ ahead of \texttt{ipnsort}, and $11.17\times$ ahead of \texttt{libstdc++}). On Zen~3+ under GCC~15, LLVM-compiled \texttt{ipnsort} is about $7\%$ faster on pure \texttt{random} ($11.56$ vs.\ $12.41\text{ ns}$), and \texttt{glidesort} (which uses full-$n$ scratch) edges Laminar's $\le n/2$-scratch 2-chain merge on \texttt{saw\_ascending} and \texttt{saws\_long}.
+
+\subsection{Scanner Ablation and Composability}
+\label{sec:eval-ablation}
+To measure the lagged-pop scanner separately from Laminar's quicksort core, we time (medians of 9 runs, \texttt{u64}, $n = 10^6$): Laminar with the scanner off, strict runs only, full Laminar v2, and a standalone pure-Rust port of \Cref{alg:scan-chain} plus Powersort placed directly in front of stock \texttt{ipnsort} (\Cref{tab:ablation}).
+
+\begin{table}[t]
+\centering
+\caption{Scanner ablation and \texttt{ipnsort} composability (\texttt{u64}, $n = 10^6$, medians of 9 runs, ns/element) on ARM64 (top) and x86-64 (bottom).}
+\label{tab:ablation}
+\footnotesize
+\setlength{\tabcolsep}{2.9pt}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+Pattern & \textbf{Lam.~v2} & Strict & No scan & Lam.~NH & \texttt{ipnsort} & \textbf{\texttt{ipn}+Scan} & \texttt{dmsort} & \texttt{driftsort} & \texttt{glidesort} \\
+\midrule
+\multicolumn{10}{l}{\textit{Apple M5 Pro (\texttt{darwin/arm64}, Apple Clang~21)}} \\
+\texttt{random}          & 7.43 & \textbf{7.30} & 7.66 & 7.94 & 8.96 & 9.13 & 9.61 & 11.29 & 10.76 \\
+\texttt{random\_s95}     & \textbf{1.15} & 1.36 & 10.18 & 2.61 & 10.77 & 1.51 & 8.18 & 2.75 & 1.87 \\
+\texttt{random\_s99}     & 0.48 & \textbf{0.46} & 8.28 & 0.92 & 9.27 & 0.60 & 6.64 & 2.28 & 1.66 \\
+\texttt{swaps\_1pct}     & \textbf{0.95} & 8.25 & 8.26 & 1.66 & 9.21 & 2.28 & 1.46 & 7.67 & 10.14 \\
+\texttt{overwrites\_1pct}& \textbf{0.63} & 8.20 & 8.13 & 1.19 & 8.83 & 1.83 & 1.20 & 7.36 & 11.34 \\
+\texttt{overwrites\_5pct}& \textbf{1.46} & 8.00 & 7.94 & 2.46 & 9.29 & 3.04 & 1.99 & 8.04 & 9.01 \\
+\texttt{random\_m50}     & \textbf{0.62} & 0.63 & 7.40 & 1.93 & 9.97 & 3.06 & 7.07 & 2.23 & 0.91 \\
+\texttt{pipe\_organ}     & 0.78 & \textbf{0.71} & 7.67 & 2.19 & 9.95 & 2.07 & 16.46 & 4.35 & 2.02 \\
+\texttt{saw\_ascending}  & 2.02 & \textbf{1.97} & 7.83 & 6.46 & 9.25 & 8.45 & 9.17 & 6.73 & 2.45 \\
+\textbf{Geomean (9)}     & \textbf{1.15} & 2.35 & 8.12 & 2.39 & 9.48 & \textbf{2.61} & 5.00 & 5.04 & 3.77 \\
+\midrule
+\multicolumn{10}{l}{\textit{AMD Ryzen~5 PRO~6650H (\texttt{linux/amd64}, GCC~15.3)}} \\
+\texttt{random}          & 12.35 & 12.45 & 12.42 & 12.43 & \textbf{11.61} & \textbf{11.63} & 12.72 & 16.65 & 16.34 \\
+\texttt{random\_s95}     & \textbf{1.63} & 1.67 & 12.64 & 2.75 & 12.36 & 1.82 & 11.60 & 2.83 & 2.05 \\
+\texttt{random\_s99}     & 0.76 & \textbf{0.71} & 12.12 & 1.34 & 11.70 & 0.96 & 8.85 & 2.26 & 1.66 \\
+\texttt{swaps\_1pct}     & \textbf{1.64} & 12.57 & 12.53 & 2.44 & 11.73 & 3.15 & 2.35 & 12.69 & 15.31 \\
+\texttt{overwrites\_1pct}& \textbf{1.20} & 12.70 & 12.23 & 1.86 & 11.37 & 2.76 & 2.11 & 12.25 & 16.20 \\
+\texttt{overwrites\_5pct}& \textbf{2.85} & 12.97 & 12.88 & 3.83 & 12.39 & 4.00 & 3.03 & 13.25 & 14.95 \\
+\texttt{random\_m50}     & 1.30 & 1.30 & 12.31 & 2.89 & 13.37 & 2.53 & 9.32 & 2.48 & \textbf{1.02} \\
+\texttt{pipe\_organ}     & 1.59 & \textbf{1.40} & 12.36 & 3.21 & 14.19 & 2.66 & 22.55 & 5.23 & 3.05 \\
+\texttt{saw\_ascending}  & 3.62 & 3.60 & 12.49 & 8.63 & 12.22 & 9.83 & 12.96 & 7.41 & \textbf{2.75} \\
+\textbf{Geomean (9)}     & \textbf{2.05} & 3.88 & 12.44 & 3.42 & 12.30 & \textbf{3.30} & 7.22 & 6.51 & 4.94 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On both CPUs, strict runs alone cut Laminar's 9-pattern geometric mean from $8.12 \to 2.35\text{ ns}$ (ARM64) and $12.44 \to 3.88\text{ ns}$ (x86-64); turning on lagged-pop outlier tolerance cuts it another $2.04\times$ ($1.15\text{ ns}$) and $1.89\times$ ($2.05\text{ ns}$), giving $4.5{\times}\text{--}13{\times}$ gains on the 1\% swap and 1\%/5\% overwrite workloads with no measurable cost on random input. Laminar v2 beats \texttt{dmsort} on all $9$ patterns on both machines, including the three outlier benchmarks. Placing the standalone scanner in front of stock \texttt{ipnsort} drops \texttt{ipnsort}'s geometric mean from $9.48 \to 2.61\text{ ns}$ ($3.63\times$) on ARM64 and $12.30 \to 3.30\text{ ns}$ ($3.73\times$) on x86-64, ahead of \texttt{glidesort}, \texttt{driftsort}, and \texttt{dmsort}, with $+0.2\%$ to $+1.9\%$ overhead on pure random data.
+
+\subsection{Multi-Type and Size-Scaling Matrix}
+\Cref{tab:multitype} gives 8-pattern geometric means across \texttt{random}, \texttt{random\_\allowbreak z1}, \texttt{random\_\allowbreak d20}, \texttt{random\_\allowbreak s95}, \texttt{ascending}, \texttt{descending}, \texttt{pipe\_\allowbreak organ}, and \texttt{saw\_\allowbreak ascending} for multiple element types and sizes.
+
+\begin{table}[t]
+\centering
+\caption{Multi-type and size-scaling 8-pattern geometric means (ns/element, lower is better) on ARM64 (top) and x86-64 (bottom). ``---'' denotes types unsupported by \texttt{crumsort}'s FFI.}
+\label{tab:multitype}
+\footnotesize
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{lrrrrrrrrr}
+\toprule
+Type \& Size & \textbf{Lam.~v2} & Lam.~NH & \texttt{ipnsort} & \texttt{driftsort} & \texttt{glidesort} & \texttt{dmsort} & \texttt{crumsort} & \texttt{pdqsort} & sys~\texttt{std} \\
+\midrule
+\multicolumn{10}{l}{\textit{Apple M5 Pro (\texttt{darwin/arm64}, Apple Clang~21 / \texttt{libc++})}} \\
+\texttt{i32} ($10^6$)                  & \textbf{0.87} & 1.18 & 2.72 & 2.08 & 1.68 & 5.31 & 1.87 & 5.26 & 6.13 \\
+\texttt{f128} (16\,B, $10^5$)          & \textbf{2.56} & 3.06 & 4.18 & 4.05 & 3.05 & 6.84 & ---  & 10.14 & 11.41 \\
+\texttt{FFIString} ($10^5$)$^*$        & 13.17 & 15.15 & 16.83 & 13.00 & \textbf{10.73} & 26.12 & --- & 24.65 & 27.13 \\
+1\,KiB struct ($10^4$)                 & \textbf{40.11} & 73.35 & 52.17 & 56.45 & 48.58 & 69.99 & --- & 68.37 & 69.83 \\
+\texttt{u64} ($n = 10^2$)              & 1.35 & \textbf{1.31} & \textbf{1.31} & 1.56 & 1.52 & 2.89 & 1.36 & 1.87 & 2.22 \\
+\texttt{u64} ($n = 10^3$)              & 1.10 & 1.07 & 1.74 & 1.69 & 1.74 & 3.26 & \textbf{1.03} & 2.50 & 3.10 \\
+\texttt{u64} ($n = 10^4$)              & \textbf{0.91} & 1.03 & 2.01 & 1.76 & 1.37 & 3.73 & 1.03 & 2.72 & 3.54 \\
+\texttt{u64} ($n = 10^5$)              & \textbf{0.98} & 1.32 & 2.52 & 2.00 & 1.44 & 4.64 & 1.43 & 4.70 & 5.38 \\
+\midrule
+\multicolumn{10}{l}{\textit{AMD Ryzen~5 PRO~6650H (\texttt{linux/amd64}, GCC~15.3 / \texttt{libstdc++})}} \\
+\texttt{i32} ($10^6$)                  & \textbf{1.80} & 2.20 & 3.63 & 2.86 & 2.19 & 7.86 & 2.61 & 6.31 & 19.08 \\
+\texttt{f128} (16\,B, $10^5$)          & \textbf{6.50} & 6.97 & 10.80 & 10.60 & 7.54 & 16.13 & --- & 26.81 & 53.27 \\
+\texttt{FFIString} ($10^5$)$^*$        & 22.65 & 23.88 & 32.12 & 22.20 & \textbf{19.69} & 46.73 & --- & 47.89 & 107.58 \\
+1\,KiB struct ($10^4$)                 & 100.77 & 134.50 & \textbf{82.29} & 137.75 & 121.41 & 139.99 & --- & 120.23 & 232.32 \\
+\texttt{u64} ($n = 10^2$)              & 2.72 & 2.68 & \textbf{2.11} & 2.66 & 2.58 & 4.55 & 2.56 & 2.60 & 2.42 \\
+\texttt{u64} ($n = 10^3$)              & 1.83 & 1.82 & 2.44 & 2.31 & 2.49 & 4.56 & \textbf{1.71} & 3.07 & 4.87 \\
+\texttt{u64} ($n = 10^4$)              & \textbf{1.69} & 1.85 & 2.81 & 2.53 & 2.17 & 5.43 & \textbf{1.68} & 4.45 & 13.81 \\
+\texttt{u64} ($n = 10^5$)              & \textbf{1.80} & 2.17 & 3.34 & 2.66 & 2.01 & 7.11 & 2.38 & 5.80 & 19.34 \\
+\bottomrule
+\multicolumn{10}{l}{\scriptsize $^*$C++ \texttt{FFIStringCpp::operator<} has higher FFI cost than Rust's \texttt{Ord}; Laminar beats \texttt{pdqsort}/sys~\texttt{std} by $1.9{\times}\text{--}4.7{\times}$.}
+\end{tabular}
+\end{table}
+
+Laminar v2 leads on both machines for \texttt{i32} ($10^6$), expensive-comparator 16\,B \texttt{f128} ($10^5$), and \texttt{u64} for $n \ge 10^4$ (tying \texttt{crumsort} at $10^4$ on x86-64). On x86-64 under GCC~15.3, \texttt{ipnsort} is faster at $n = 100$ ($2.11$ vs.\ $2.72\text{ ns}$) and on $1\text{ KiB}$ structs ($82.29$ vs.\ $100.77\text{ ns}$, where Laminar still beats \texttt{pdqsort}, \texttt{glidesort}, \texttt{driftsort}, and \texttt{libstdc++}).
+
+\subsection{Go and CRuby Ports}
+We also ported the algorithm to two language runtimes:
+\begin{itemize}[leftmargin=*,nosep]
+  \item \emph{Go (\texttt{slices.Sort}, zero allocations, no \texttt{unsafe}).} Using a 512-element stack buffer for co-rank merging and a type switch for built-in numeric slices (proposed in Go CL~875762 / Issue~\#84214), our v2 Go port achieves a $4.18\times$ geometric-mean speedup across 56 numeric benchmarks on Apple M5 Pro ($4.95\times$ on random \texttt{[]int}, $13.92\times$ on 1\% overwrites, $12.71\times$ on outlier bursts) and $3.05{\times}\text{--}4.18{\times}$ on Intel Xeon Platinum~8358, adding $13.8\text{--}15.9\text{ KiB}$ of \texttt{.text} for numeric slices and zero symbols for non-numeric types.
+  \item \emph{CRuby (C99 \texttt{Array\#sort} and \texttt{Enumerable\#sort\_by}).} Proposed in CRuby PR~\#20921, the C99 numeric fast path yields a $6.05\times$ (\texttt{darwin/arm64}) and $4.48\times$ (\texttt{linux/x86\_64}) geometric-mean speedup across 168 \texttt{Array\#sort} benchmarks with no regressions; upgrading it to v2 adds another $1.06{\times}\text{--}3.79{\times}$ while halving peak scratch memory to $\le n/2$.
+\end{itemize}
+
+\section{Limitations and Open Problems}
+\label{sec:conclusion}
+
+Four limitations remain open for follow-up work:
+\begin{enumerate}[leftmargin=*,nosep]
+  \item \emph{Deterministic PRNG vs.\ randomized proofs.} Expected-case bounds (\Cref{thm:opt-sample,thm:core-entropy,thm:whole-entropy}) assume independent uniform sample positions, whereas the code uses a deterministic length-seeded xorshift generator for reproducible behavior. The worst-case and single-chain bounds (\Cref{thm:core-wc,thm:single-chain,thm:whole}) are unconditional.
+  \item \emph{Small-input codegen on x86-64 under GCC.} GCC~15's output for the $33 \le n \le 64$ leaf trails Clang/LLVM at $n = 100$ on Zen~3+; testing explicit conditional-move intrinsics or compiler-specific leaf limits on x86-64 is a natural next step.
+  \item \emph{Stability.} Laminar Sort is unstable because cyclic Lomuto, weak-descent reversal, and lagged-pop extraction all reorder equal elements. Finding an outlier-tolerant \emph{stable} scanner that works with \texttt{driftsort} is an open problem.
+  \item \emph{Tighter constants and mechanized invariants.} The worst-case constants in \Cref{thm:core-entropy} and \Cref{thm:whole} are conservative; tightening them and formalizing the lagged-pop drop-bound invariant (\Cref{thm:single-chain}) in Lean~4 or Coq remain future work.
+\end{enumerate}
+
+Taken together, the in-place lagged-pop scanner, $\le n/2$-scratch $k$-chain co-rank merge with two-sided galloping, and sublinear-sampled branchless quicksort core give a single scalar comparison sort that stays competitive on random keys, adapts to natural runs, and survives scattered or clustered outliers across ARM64, x86-64, C++, Go, and CRuby.
+
+\bibliographystyle{plain}
+\bibliography{refs}
+
+\end{document}

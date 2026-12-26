@@ -23,7 +23,7 @@ The name: sorted stretches flow through untouched (laminar); only the turbulent 
 | T3.4 | Optimal sample size $k^*(n) = \Theta(n^{0.5753})$ in the local excess-cost model, with explicit thresholds | proved in the model |
 | T3.6–3.7 | Fat-on-demand quicksort core: expected comparisons $\le 16.1\,nH + 31.1\,n + o(n)$ and expected moves $O(n(1 + H))$ under independent uniform sampling | proved |
 | T3.8–3.9 | Core worst case: $\le 6.672\,n\lg n + O(n)$ comparisons (fast path, $\Phi(s) = s\lg s$ potential); recursion depth $\le \lfloor \lg n \rfloor$ | proved |
-| T4.1 | Scanner overhead on random input $\le 8.05 \cdot (\lceil n/L_{\text{stride}} \rceil + \lg(L_{\text{stride}}/8) + 1) = O(n^{1/3})$ comparisons in expectation | proved |
+| T4.1 | Scanner overhead on random input $\le 8.05$ scalar / $\le 8.20$ cheap 8-pair block comparisons per probe over $\lceil n/L_{\text{stride}} \rceil + \lg(L_{\text{stride}}/8) + 1 = O(n^{1/3})$ probes in expectation | proved |
 | T4.2 | With scratch, $O(n + n\lg r)$ time and comparisons for $r$ maximal weakly monotone runs | proved |
 | T4.4 | **Single-Chain Theorem (lagged-pop scanner):** at most $3K$ outliers dropped ($n + O(K\lg n)$ comparisons, $O(n + K\lg K)$ moves) whenever every prefix has $\le 1/9$ bad elements and every window $\ge 32$ is $< 1/4$ bad | proved |
 | T4.5 | Whole-sort entropy adaptivity: with two-sided galloping, $O(n(1 + \min(H, \lg r)))$ expected **comparisons** and $O(n(1 + \min\{\lg r, H + H_p\}))$ expected **time/moves** with scratch | proved |
@@ -41,8 +41,8 @@ New in this document:
 - the **throughput-dominance argument** that settles the size-versus-depth question for kernels on out-of-order cores, and the ROB criterion that predicts the kernel threshold (§2);
 - the **exact pseudomedian law**, its doubly exponential tail bound, the exponent 0.5753 and the closed threshold formula for the sample size (§3.2);
 - **Rule C** (strip equals exactly when the left side is suspiciously small), which unifies duplicate handling with bad-partition detection and admits a short, complete O(n(1 + H)) proof for every input (§3.3);
-- the **in-place tolerant scanner**: a Lomuto-style filter that extracts an ascending or descending chain and leaves its outliers as one contiguous block, with eviction and bounded backtracking (§4.3);
-- the **min-run law** ℓ = n^(1 − 1/κ) and the **pristine-melt rule**, including the observation that unrestricted demotion breaks the O(n log n) bound (§4.4);
+- the **in-place tolerant scanner**: a Lomuto-style lagged-pop filter that extracts an ascending or descending chain and leaves its outliers as one contiguous block without rescanning, dropping at most $3K$ elements per $K$ outliers (§4.3);
+- the **decoupled min-run / probe-stride law** ($L_{\min}(n) = \Theta(\sqrt n)$ with exponential probe-stride ceiling $L_{\text{stride}}(n) = \Theta(n^{2/3})$) and the **pristine-melt rule**, which keeps every element quicksorted at most once per generation (§4.4);
 - the **latency-chain analysis of merging** and the co-rank k-chain merge (§4.5);
 - three measured **negative results** (§3.1): a single-store bidirectional partition, a two-chain Lomuto, and depth-optimal kernels do not beat the simpler choices on this hardware.
 
@@ -296,7 +296,7 @@ Every top-level call of the core on m elements receives a budget of ⌊lg m⌋ +
 
 *Measured:* McIlroy's adaptive adversary, run directly against the core, forces 3.2–3.8·n·lg n comparisons for n = 10² … 10⁶ (the fallback engages as designed); run against the whole algorithm it is neutralised by the scanner, which sees the adversary's answers as one ascending run and finishes in n + O(1) comparisons. The classical median-of-3 killer sequence costs 11.3·n comparisons at n = 10⁶ (pdqsort 22.6·n, libc++ 58.8·n).
 
-**Theorem 3.9 (stack).** The core recurses on the smaller side and iterates on the larger, so its recursion depth is at most ⌊lg n⌋. The pivot recursion has depth h ≤ log₃ n. Heapsort and the kernels use O(1) words plus a 32-element buffer.
+**Theorem 3.9 (stack).** The core recurses on the smaller side and iterates on the larger, so its recursion depth is at most ⌊lg n⌋. The pivot recursion has depth h ≤ log₃ n. Heapsort and the kernels use O(1) words plus a leaf buffer of at most 64 elements (32 on the standard hybrid path, 64 on the cheap-comparator 4-network leaf).
 
 *Expected mispredictions.* The core's data-dependent branches are per node, not per element: loop exits, Rule A and C tests, the smaller-side choice and the kernel dispatch. With leaves of average size ≈ 24 there are ≈ n/24 leaves and as many internal nodes, hence about n/8 mispredictions in total at ≈ 3 per node (a model estimate, not a counter measurement), against ≈ 0.5·n·lg n for a branchy quicksort. In the units of (1) this is the difference between c_mis·n/8 and c_mis·n·lg n/2, a factor 4·lg n.
 
@@ -321,7 +321,7 @@ Descending runs are *weakly* descending: the sort is unstable, so reversing a no
 
 *Proof.* With the exponential probe stride doubling from 8 to $L_{\text{stride}} = \max(32, \lfloor\sqrt[3]{n}\rfloor^2)$, at most $\lg(L_{\text{stride}}/8) + 1$ initial probes occur before reaching stride $L_{\text{stride}}$, and at most $\lceil n/L_{\text{stride}} \rceil$ probes occur thereafter. For each unexamined probe, the prefilter always spends 8 comparisons and passes iff the first five elements are monotone (probability $2/5! = 1/60$). Given that, scalar strict extension makes at most $\sum_{j\ge 5} 5!/j! + 1 < 2.2$ further comparisons in expectation (with the cheap-comparator 8-pair block extension, at most 8 additional block comparisons are spent before scalar rechecking, adding at most $8/60 \approx 0.133$). Tolerant mode requires a strict run of length 8 (probability $2/8! < 5\cdot 10^{-5}$), and reaching an accepted chain of length $L_{\min}(n) \ge 32$ on random input has super-polynomially small probability, contributing $o(1)$ to the expectation. Total per probe is therefore $< 8.05$ (scalar) or $< 8.20$ (cheap block extension). ∎
 
-With ℓ = n^(2/3) this is 8.05·n^(1/3): about 800 comparisons at n = 10⁶, against 2·10⁷ for the sort. In the worst case (any input) the scanner is still linear: every element is examined by one probe, the strict extension costs one comparison per element, and the tolerant extension O(1) (§4.3). *Measured:* enabling the scanner changes the running time on random input by less than the run-to-run noise at n = 10⁵, 10⁶ and 10⁷.
+With $L_{\text{stride}} = \Theta(n^{2/3})$ this is $\approx 8.05\,n^{1/3}$ scalar ($\le 8.20\,n^{1/3}$ cheap block) comparisons: under 900 comparisons at $n = 10^6$, against $\approx 2\cdot 10^7$ for the sort. In the worst case (any input) the scanner is still linear: every element is examined by one probe, the strict extension costs one comparison per element, and the tolerant extension $O(1)$ (§4.3). *Measured:* enabling the scanner changes the running time on random input by less than the run-to-run noise at $n = 10^5$, $10^6$ and $10^7$.
 
 ### 4.2 Run adaptivity
 
@@ -422,13 +422,13 @@ The textbook branchless merge step is `c = less(*r, *l); *out++ = c ? *r : *l; r
 
 | | libc++ `std::sort` | pdqsort | driftsort (stable) | laminar sort |
 |---|---|---|---|---|
-| kernel for small n | insertion sort < 24; networks ≤ 5 | insertion sort < 24 | networks + bidirectional merge | size-optimal networks ≤ 16, hybrid ≤ 32 |
+| kernel for small n | insertion sort < 24; networks ≤ 5 | insertion sort < 24 | networks + bidirectional merge | size-optimal networks ≤ 16, hybrid ≤ 32, 4-network leaf ≤ 64 (cheap keys) |
 | partition | bitset block Hoare | offset block Hoare | stable, into scratch | cyclic Lomuto |
 | branchless for custom comparators | no (needs `std::less`-like) | no (explicit `pdqsort_branchless`) | yes | yes, for trivially copyable ≤ 16-byte types |
 | pivot sample | 3, then 9 | 3, then 9 | ≈ n^0.53 pseudomedian | optimal: Θ(n^0.575), Theorem 3.4 |
 | random input comparisons | ≈ 1.11·n·lg n | ≈ 1.11·n·lg n | — | 1.03·n·lg n at 10⁶, → n·lg n + O(n) |
 | equal keys | ancestor test | ancestor test, O(n·k) claimed | ancestor test | Rules A + C, O(n(1 + H)) proved |
-| presortedness | partial insertion sort per node | partial insertion sort per node | runs ≥ √n, Powersort | weak runs ≥ n^(2/3) **plus outlier-tolerant chains**, Powersort, melt rule |
+| presortedness | partial insertion sort per node | partial insertion sort per node | runs ≥ √n, Powersort | weak runs ≥ Θ(√n) (probe stride Θ(n^(2/3))) **plus lagged-pop outlier-tolerant chains**, Powersort, pristine-melt |
 | sorted / reversed | 2n / 3n comparisons | 2n / 3n | n | n + 3 |
 | O(1) runs (organ pipe, sawtooth) | Θ(n log n) | Θ(n log n) | O(n) | O(n) |
 | K outliers in sorted data | Θ(n log n) | Θ(n log n) | Θ(n log n) once runs < √n | n + O(K lg n) |
