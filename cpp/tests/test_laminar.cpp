@@ -545,7 +545,7 @@ void test_kernels() {
     for (unsigned n = 2; n <= 16; ++n) {
         for (u32 mask = 0; mask < (u32{1} << n); ++mask) {
             std::array<u8, 16> v{};
-            for (unsigned i = 0; i < n; ++i) v[i] = (mask >> i) & 1;
+            for (unsigned i = 0; i < v.size(); ++i) v[i] = static_cast<u8>((mask >> i) & 1u);
             laminar::sort(v.begin(), v.begin() + n);
             const bool ok = std::is_sorted(v.begin(), v.begin() + n) &&
                             std::count(v.begin(), v.begin() + n, 1) == std::popcount(mask);

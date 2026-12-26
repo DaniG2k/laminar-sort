@@ -24,7 +24,7 @@ struct Layout {
     static constexpr Bits sign = Bits{1} << (8 * sizeof(F) - 1);
     static constexpr Bits exponent = static_cast<Bits>(~sign) & static_cast<Bits>(~((Bits{1} << mantissa) - 1));
 
-    static Bits bits(F x) {
+    static Bits bits(const F& x) {
         Bits b;
         std::memcpy(&b, &x, sizeof b);
         return b;
@@ -34,7 +34,7 @@ struct Layout {
         std::memcpy(&x, &b, sizeof x);
         return x;
     }
-    static bool nan(F x) { return static_cast<Bits>(bits(x) & static_cast<Bits>(~sign)) > exponent; }
+    static bool nan(const F& x) { return static_cast<Bits>(bits(x) & static_cast<Bits>(~sign)) > exponent; }
 };
 
 template <class F>

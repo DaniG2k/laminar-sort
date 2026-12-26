@@ -445,7 +445,19 @@ LAMINAR_ALWAYS_INLINE decltype(auto) take(const V& v, size_t i) {
 // patterns in integer registers avoids it. Other compilers and targets keep the plain form.
 template <bool Masked, class T>
 LAMINAR_ALWAYS_INLINE T select(bool c, const T& a, const T& b) {
-#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+#if defined(__FAST_MATH__)
+    if constexpr (std::is_floating_point_v<T> && (sizeof(T) == 4 || sizeof(T) == 8)) {
+        using Bits = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
+        Bits x = 0, y = 0;
+        std::memcpy(&x, std::addressof(a), sizeof(x));
+        std::memcpy(&y, std::addressof(b), sizeof(y));
+        const Bits mask = Bits{0} - Bits{c};
+        const Bits r = y ^ ((x ^ y) & mask);
+        T out;
+        std::memcpy(&out, &r, sizeof(out));
+        return out;
+    }
+#elif defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
     if constexpr (Masked && std::is_floating_point_v<T> && (sizeof(T) == 4 || sizeof(T) == 8)) {
         using Bits = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
         const Bits x = std::bit_cast<Bits>(a), y = std::bit_cast<Bits>(b), mask = Bits{0} - Bits{c};
@@ -761,13 +773,13 @@ constexpr unsigned sample_height(u64 n) noexcept {
 // Compare-exchange. Both selects share one condition, so the pair is always a permutation of its
 // inputs (two independent min/max selects would duplicate one of -0.0 / +0.0), and both compile
 // to conditional moves.
-#define LAMINAR_DETAIL_CE(i, j)                 \
-    {                                           \
-        const bool c_ = less(x##j, x##i);       \
-        const T lo_ = c_ ? x##j : x##i;         \
-        const T hi_ = c_ ? x##i : x##j;         \
-        x##i = lo_;                             \
-        x##j = hi_;                             \
+#define LAMINAR_DETAIL_CE(i, j)                             \
+    {                                                       \
+        const bool c_ = less(x##j, x##i);                   \
+        const T lo_ = detail::select<false>(c_, x##j, x##i); \
+        const T hi_ = detail::select<false>(c_, x##i, x##j); \
+        x##i = lo_;                                         \
+        x##j = hi_;                                         \
     }
 
 // One straight-line function per size. The network runs on local copies that the compiler keeps
@@ -862,11 +874,11 @@ public:
     LAMINAR_ALWAYS_INLINE void step(size_t t, Less& less) {
         const T &x = src_[l_], &y = src_[h_ + t - l_];
         const bool c = less(y, x);
-        dst_[t] = c ? y : x;
+        dst_[t] = detail::select<false>(c, y, x);
         l_ += !c;
         const T &p = src_[le_ - 1], &q = src_[h_ + n_ - 1 - t - le_];
         const bool d = less(q, p);
-        dst_[n_ - 1 - t] = d ? p : q;
+        dst_[n_ - 1 - t] = detail::select<false>(d, p, q);
         le_ -= d;
     }
 
@@ -1142,7 +1154,7 @@ struct fast_merges {
         } else {
             while (l != le && r != re) {
                 const bool c = less(a[r], left[l]);
-                a[out++] = c ? a[r] : left[l];
+                a[out++] = detail::select<false>(c, a[r], left[l]);
                 r += c;
                 l += !c;
             }
@@ -1188,7 +1200,7 @@ struct fast_merges {
         } else {
             while (l != l0 && r != r0) {
                 const bool c = less(right[r - 1], a[l - 1]);
-                a[--out] = c ? a[l - 1] : right[r - 1];
+                a[--out] = detail::select<false>(c, a[l - 1], right[r - 1]);
                 l -= c;
                 r -= !c;
             }
@@ -1209,7 +1221,7 @@ struct fast_merges {
         }
         while (l != nl && r != re) {
             const bool c = less(a[r], left[l]);
-            a[out++] = c ? a[r] : left[l];
+            a[out++] = detail::select<false>(c, a[r], left[l]);
             r += c;
             l += !c;
         }
@@ -1224,7 +1236,7 @@ struct fast_merges {
         }
         while (l != 0 && r != 0) {
             const bool c = less(right[r - 1], a[l - 1]);
-            a[--out] = c ? a[l - 1] : right[r - 1];
+            a[--out] = detail::select<false>(c, a[l - 1], right[r - 1]);
             l -= c;
             r -= !c;
         }
@@ -1622,12 +1634,12 @@ struct fast_kernel {
                 }
                 // Accept the m < 4 elements before the first break, branch-free.
                 const bool c0 = !b0, c1 = c0 && !b1, c2 = c1 && !b2;
-                a[w] = c0 ? x0 : o0;
-                a[k] = c0 ? o0 : x0;
-                a[w + 1] = c1 ? x1 : o1;
-                a[k + 1] = c1 ? o1 : x1;
-                a[w + 2] = c2 ? x2 : o2;
-                a[k + 2] = c2 ? o2 : x2;
+                a[w] = detail::select<false>(c0, x0, o0);
+                a[k] = detail::select<false>(c0, o0, x0);
+                a[w + 1] = detail::select<false>(c1, x1, o1);
+                a[k + 1] = detail::select<false>(c1, o1, x1);
+                a[w + 2] = detail::select<false>(c2, x2, o2);
+                a[k + 2] = detail::select<false>(c2, o2, x2);
                 const size_t m = size_t{c0} + size_t{c1} + size_t{c2};
                 w += m;
                 k += m;
@@ -1697,9 +1709,9 @@ struct fast_kernel {
                 prev = std::as_const(a[w - 2]);
                 evict = !bad(x, prev);
             }
-            a[w - 1] = evict ? x : tail;  // evict: x replaces the chain end, which becomes an outlier
-            a[k] = evict ? tail : x;      // reject: x stays where it is
-            tail = evict ? x : tail;
+            a[w - 1] = detail::select<false>(evict, x, tail);  // evict: x replaces the chain end, which becomes an outlier
+            a[k] = detail::select<false>(evict, tail, x);      // reject: x stays where it is
+            tail = detail::select<false>(evict, x, tail);
             r = evict ? 0 : r + 1;
             ++k;
             ++c;
