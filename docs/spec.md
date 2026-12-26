@@ -839,7 +839,7 @@ Same driver, scanner, stack, rules and constants; the primitives change as follo
 | merges | lookahead, conditional moves | classic branching merge by moves with the `GALLOP_DENSE` escape; sparse merges gallop on both sides (§8.5) |
 | scratch | raw copies | uninitialised move-construction, destruction after each merge; if a move constructor throws, the elements already built are destroyed |
 | no-heap buffer | 512 elements | 16 KiB, 4 to 512 elements; none above 4096 bytes per element (§8.6) |
-| element access | raw pointers, `memcpy` | `operator[]`, `std::ranges::iter_move`, `std::ranges::iter_swap`, `std::ranges::rotate` / `reverse`: proxy references work |
+| element access | raw pointers, `memcpy` | `operator[]`, `std::ranges::iter_move`, `std::ranges::iter_swap`, `std::ranges::rotate` / `reverse` (behind a proxy reference a rotation is three reversals): proxy references work |
 
 ### 9.2 Robustness requirements
 

@@ -1800,8 +1800,19 @@ struct generic_kernel {
         return {w, n};
     }
 
+    // Behind a proxy reference the blocks are exchanged by three reversals, which only use
+    // iter_swap: to rotate by one position, std::ranges::rotate of libstdc++ (seen in GCC 15.3)
+    // saves an element with `auto t = std::move(*it)`, which copies the proxy and loses the element.
     static void exchange(It a, size_t p, size_t q, T*, size_t) {
-        if (p != 0 && q != 0) std::ranges::rotate(detail::base(a), detail::base(a + p), detail::base(a + p + q));
+        if (p == 0 || q == 0) return;
+        const auto first = detail::base(a), middle = detail::base(a + p), last = detail::base(a + p + q);
+        if constexpr (std::same_as<decltype(a[0]), T&>) {
+            std::ranges::rotate(first, middle, last);
+        } else {
+            std::ranges::reverse(first, middle);
+            std::ranges::reverse(middle, last);
+            std::ranges::reverse(first, last);
+        }
     }
 
     // -- merges by moves. The run in scratch is owned by a scratch_run, declared before the guard
