@@ -1,0 +1,1783 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Laminar Sort, side by side with pdqsort and Timsort</title>
+<meta name="description" content="Watch Laminar Sort v2, pdqsort and Timsort sort the same data on the same clock, step by step, with every comparison and move counted.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' fill='none' stroke='%231289e7' stroke-width='4' stroke-linecap='round'%3E%3Cpath d='M3 8h26M3 16h9c4 0 4 0 8 0h9M3 24h26'/%3E%3C/svg%3E">
+<script>
+  // Apply a saved theme before the first paint.
+  try { const t = localStorage.getItem("laminar-theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+</script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #eef2f6; --card: #ffffff; --line: #dbe2ea; --line-strong: #b9c4d1;
+  --ink: #0f1b2a; --ink-2: #45566a; --ink-3: #5f7083;
+  --btn: #0f1b2a; --btn-ink: #ffffff; --hover: #f4f7fa;
+  --raw: #b4c0ce; --run: #1289e7; --spike: #f29b1d; --pocket: #e2314e; --active: #6222b6; --done: #00c899;
+  --shadow: 0 1px 2px rgb(15 27 42 / .05), 0 6px 20px rgb(15 27 42 / .05);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0a1019; --card: #121a26; --line: #223042; --line-strong: #3a4c63;
+    --ink: #edf2f8; --ink-2: #b1bfcf; --ink-3: #8a9bae;
+    --btn: #edf2f8; --btn-ink: #0a1019; --hover: #1a2534;
+    --raw: #4d5f75; --run: #05a3e9; --spike: #fca942; --pocket: #f04a6a; --active: #8b5cf6; --done: #22d3a0;
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0a1019; --card: #121a26; --line: #223042; --line-strong: #3a4c63;
+  --ink: #edf2f8; --ink-2: #b1bfcf; --ink-3: #8a9bae;
+  --btn: #edf2f8; --btn-ink: #0a1019; --hover: #1a2534;
+  --raw: #4d5f75; --run: #05a3e9; --spike: #fca942; --pocket: #f04a6a; --active: #8b5cf6; --done: #22d3a0;
+  --shadow: none;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--page); color: var(--ink);
+  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+main, .top, footer { width: min(1480px, 100%); margin-inline: auto; padding-inline: clamp(14px, 2.4vw, 32px); }
+h1, h2, h3, p, dl, dd { margin: 0; }
+a { color: inherit; text-underline-offset: 3px; text-decoration-color: var(--line-strong); }
+a:hover { text-decoration-color: currentColor; }
+:focus-visible { outline: 2px solid var(--run); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* header */
+.top { display: flex; align-items: flex-start; gap: 16px; padding-top: 22px; padding-bottom: 16px; }
+.top h1 { font-size: clamp(22px, 2.3vw, 30px); line-height: 1.15; letter-spacing: -.022em; font-weight: 720; text-wrap: balance; }
+.top p { color: var(--ink-2); margin-top: 5px; max-width: 68ch; }
+.tools { margin-left: auto; display: flex; gap: 6px; }
+
+/* buttons */
+button, select { font: inherit; color: inherit; }
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; height: 40px; padding: 0 14px;
+  background: var(--card); border: 1px solid var(--line); border-radius: 9px; font-weight: 560; white-space: nowrap;
+  cursor: pointer; text-decoration: none; transition: background-color .12s, border-color .12s;
+}
+.btn:hover { background: var(--hover); border-color: var(--line-strong); }
+.btn:active { transform: translateY(1px); }
+.btn[disabled] { opacity: .45; cursor: not-allowed; transform: none; }
+.btn.main { background: var(--btn); color: var(--btn-ink); border-color: var(--btn); min-width: 104px; }
+.btn.main:hover { opacity: .88; }
+.btn.icon { width: 40px; padding: 0; }
+.btn[aria-pressed="true"] { border-color: var(--ink-2); background: var(--hover); }
+
+/* controls */
+.controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.row { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; }
+.group { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; gap: 6px; flex-wrap: wrap; }
+.group label { position: relative; cursor: pointer; }
+.group input { position: absolute; inset: 0; opacity: 0; margin: 0; width: 100%; height: 100%; cursor: pointer; }
+.group span {
+  display: block; padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card);
+  color: var(--ink-2); font-size: 14px; font-weight: 540; white-space: nowrap; transition: background-color .12s, border-color .12s;
+}
+.group label:hover span { border-color: var(--line-strong); color: var(--ink); }
+.group input:checked + span { background: var(--btn); border-color: var(--btn); color: var(--btn-ink); }
+.group input:focus-visible + span { outline: 2px solid var(--run); outline-offset: 2px; }
+.group.seg { gap: 0; flex-wrap: nowrap; margin-left: auto; }
+.group.seg span { border-radius: 0; margin-left: -1px; padding-inline: 13px; font-variant-numeric: tabular-nums; }
+.group.seg label:nth-of-type(1) span { border-radius: 999px 0 0 999px; margin-left: 0; }
+.group.seg label:last-of-type span { border-radius: 0 999px 999px 0; }
+.field { display: flex; align-items: center; gap: 9px; color: var(--ink-2); font-size: 14px; white-space: nowrap; }
+.field output { font-variant-numeric: tabular-nums; min-width: 3.4em; color: var(--ink); }
+select { height: 34px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); padding: 0 8px; font-size: 14px; }
+input[type="range"] { --fill: 0%; appearance: none; -webkit-appearance: none; background: none; margin: 0; height: 24px; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink-2) var(--fill), var(--line-strong) var(--fill)); }
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--ink-2) var(--fill), var(--line-strong) var(--fill)); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border-radius: 50%; background: var(--ink); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--ink-2); }
+input[type="range"]::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: var(--ink); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--ink-2); }
+#speed { width: 116px; }
+
+.transport { flex: 1 1 640px; gap: 8px 10px; }
+.time { position: relative; flex: 1 1 260px; min-width: 180px; padding-bottom: 14px; margin-bottom: -4px; }
+.time input { width: 100%; display: block; }
+.flag { position: absolute; top: 19px; font-size: 11px; line-height: 1.3; color: var(--ink-3); white-space: nowrap; pointer-events: none; }
+.tick { position: absolute; top: 15px; width: 1px; height: 6px; background: var(--ink-3); pointer-events: none; }
+
+/* verdict and legend */
+.verdict { margin-top: 20px; font-size: clamp(18px, 1.75vw, 24px); line-height: 1.3; letter-spacing: -.012em; font-weight: 640; min-height: 1.3em; text-wrap: balance; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 8px 0 14px; padding: 0; list-style: none; color: var(--ink-2); font-size: 13.5px; }
+.legend li { display: flex; align-items: center; gap: 7px; }
+.legend i { width: 9px; height: 14px; border-radius: 3px 3px 0 0; background: var(--c); }
+
+/* panels */
+.panels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 14px 16px 15px; min-width: 0; }
+.panel header { display: flex; align-items: center; gap: 10px; min-height: 26px; }
+.panel h2 { font-size: 17px; line-height: 1.3; font-weight: 680; letter-spacing: -.01em; }
+.phase { margin-left: auto; font-size: 12.5px; font-weight: 560; color: var(--ink-2); border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.phase[data-done] { border-color: var(--done); color: var(--ink); }
+.plot { position: relative; height: 316px; margin-top: 8px; }
+.plot canvas { position: absolute; touch-action: pan-y; }
+.status { color: var(--ink-2); font-size: 14.5px; line-height: 1.42; min-height: 2.84em; margin-top: 8px; }
+.nums { min-height: 64px; display: flex; align-items: center; gap: 6px 22px; margin-top: 10px; padding-top: 11px; border-top: 1px solid var(--line); }
+.nums dt { font-size: 12.5px; color: var(--ink-3); }
+.nums dd { font-size: 25px; line-height: 1.15; font-weight: 660; letter-spacing: -.02em; font-variant-numeric: tabular-nums; min-width: 2.6em; }
+.ratio { margin-left: auto; text-align: right; font-size: 12.5px; line-height: 1.3; color: var(--ink-2); background: var(--hover); border: 1px solid var(--line); border-radius: 9px; padding: 5px 11px 6px; }
+.ratio:empty { visibility: hidden; }
+.ratio b { display: block; font-size: 18px; line-height: 1.2; font-weight: 680; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+/* totals */
+.totals { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 14px; }
+.totals section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.totals h3, .notes h3 { font-size: 15px; font-weight: 660; }
+.bar { display: grid; grid-template-columns: 6.6em 1fr; align-items: center; gap: 10px; margin-top: 8px; font-size: 14px; color: var(--ink-2); }
+.bar div { display: flex; align-items: center; gap: 8px; }
+.bar i { height: 12px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--raw); }
+.bar.me i { background: var(--ink); }
+.bar.me { color: var(--ink); font-weight: 600; }
+.bar b { font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+
+.notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px 34px; margin: 34px 0 10px; }
+.notes p { color: var(--ink-2); margin-top: 6px; max-width: 62ch; text-wrap: pretty; }
+footer { color: var(--ink-3); font-size: 13.5px; padding-top: 18px; padding-bottom: 34px; }
+kbd { font: inherit; font-size: 12.5px; border: 1px solid var(--line-strong); border-radius: 5px; padding: 0 6px; color: var(--ink-2); }
+
+#tip {
+  position: fixed; z-index: 5; pointer-events: none; background: var(--ink); color: var(--page); border-radius: 7px;
+  padding: 5px 9px; font-size: 13px; line-height: 1.35; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+#tip[hidden] { display: none; }
+
+@media (max-width: 1240px) {
+  .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 22px; }
+  .controls > .row { display: contents; }
+  .patterns { flex: 0 0 100%; }
+  .transport { flex: 0 0 100%; order: 1; }
+  .group.seg { margin-left: 0; }
+  .plot { height: 268px; }
+  .status { min-height: 4.26em; }
+  .nums { flex-wrap: wrap; }
+  .ratio { flex: 1 0 100%; margin: 2px 0 0; text-align: left; } .ratio b { display: inline; margin-right: 6px; }
+  .notes { grid-template-columns: 1fr; gap: 20px; }
+}
+/* Stacked: compact panels, so that all three stay in view above a fixed control bar. */
+@media (max-width: 860px) {
+  body { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  .top { display: grid; grid-template-columns: 1fr auto; padding-top: 14px; padding-bottom: 12px; gap: 6px 10px; align-items: center; }
+  .top > div:first-child { display: contents; }
+  .top p { grid-area: 2 / 1 / 3 / 3; margin: 0; font-size: 14px; line-height: 1.4; }
+  .repo { width: 40px; padding: 0; } .repo span { display: none; }
+  .controls { gap: 10px 14px; }
+  .patterns {
+    flex: 0 0 calc(100% + 2 * clamp(14px, 2.4vw, 32px)); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+    margin-inline: calc(-1 * clamp(14px, 2.4vw, 32px)); padding: 3px clamp(14px, 2.4vw, 32px);
+  }
+  .patterns::-webkit-scrollbar { display: none; }
+  .group.seg span { padding-inline: 11px; }
+  #speed { width: 62px; }
+  .verdict { margin-top: 14px; }
+  .legend { font-size: 12.5px; gap: 1px 13px; margin: 5px 0 9px; }
+  .panels { grid-template-columns: 1fr; gap: 8px; }
+  .panel { padding: 8px 12px 9px; border-radius: 12px; }
+  .panel h2 { font-size: 15.5px; }
+  .phase { font-size: 12px; padding: 1px 9px; }
+  .plot { height: 124px; margin-top: 2px; }
+  .status { font-size: 13px; line-height: 1.35; margin-top: 3px; min-height: 2.7em; }
+  .nums { flex-wrap: nowrap; margin-top: 5px; padding-top: 5px; min-height: 32px; gap: 14px; }
+  .nums > div { display: flex; align-items: baseline; gap: 5px; }
+  .nums dt { font-size: 12px; }
+  .nums dd { font-size: 16px; min-width: 2.2em; }
+  .ratio { flex: none; margin: 0 0 0 auto; padding: 1px 8px; border-radius: 7px; font-size: 12px; } .ratio b { font-size: 13.5px; margin-right: 3px; }
+  .ratio .long { display: none; }
+  .totals { grid-template-columns: 1fr; gap: 8px; margin-top: 8px; }
+  .transport {
+    position: fixed; z-index: 4; inset: auto 0 0 0; background: var(--card); border-top: 1px solid var(--line);
+    padding: 6px clamp(14px, 2.4vw, 32px) calc(8px + env(safe-area-inset-bottom)); gap: 2px 8px;
+  }
+  .transport .btn:not(.main) { flex: 1; padding: 0 8px; }
+  .transport .btn.main { flex: 1.3; min-width: 0; }
+  .time { order: -1; flex-basis: 100%; }
+}
+@media (max-width: 560px) { .verdict { min-height: 2.6em; } .top h1 { font-size: 20px; } }
+@media (max-width: 400px) { .transport .btn svg { display: none; } }
+@media (max-width: 350px) { .status { min-height: 4.05em; } .nums { gap: 8px; } .nums > div { gap: 4px; } .nums dt { font-size: 11px; } .nums dd { font-size: 13.5px; min-width: 2em; } .ratio { padding-inline: 5px; font-size: 11px; } }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="top">
+  <div>
+    <h1>Laminar Sort, side by side</h1>
+    <p>Three real sorting algorithms get the same data and the same clock. Laminar Sort keeps the order that is already there and only sorts what is out of place.</p>
+  </div>
+  <div class="tools">
+    <a class="btn repo" href="https://github.com/DaniG2k/laminar-sort" aria-label="Source on GitHub"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.5 5l-3 14"/></svg><span>Source</span></a>
+    <button class="btn icon" id="sound" type="button" aria-pressed="false" aria-label="Sound" title="Sound"></button>
+    <button class="btn icon" id="theme" type="button" aria-label="Switch theme" title="Switch theme"></button>
+  </div>
+</div>
+
+<main>
+  <div class="controls">
+    <div class="row">
+      <fieldset class="group patterns" id="patterns"><legend class="sr">Input pattern</legend></fieldset>
+      <fieldset class="group seg" id="sizes"><legend class="sr">Number of values</legend></fieldset>
+    </div>
+    <div class="row">
+      <div class="row transport">
+        <button class="btn main" id="play" type="button"></button>
+        <button class="btn" id="step" type="button" title="One step of Laminar Sort (right arrow; left arrow goes back)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14l9-7zM19 5v14"/></svg>Step</button>
+        <button class="btn" id="restart" type="button" title="Start again with the same data (R)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10A8 8 0 1 1 4 13.5"/></svg>Reset</button>
+        <button class="btn" id="shuffle" type="button" title="New data of the same kind (N)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 4l3 3-3 3M17 14l3 3-3 3M4 7h3c5 0 5 10 10 10h3M4 17h3c1.7 0 2.8-1.1 3.7-2.6M13.3 9.6C14.200 8.100 15.300 7 17 7h3"/></svg>Reshuffle</button>
+        <div class="time" id="time"><input id="scrub" type="range" min="0" value="0" step="1" aria-label="Timeline"></div>
+      </div>
+      <label class="field">Speed <input id="speed" type="range" min="-3" max="3" step="0.25" value="0"><output id="speedOut" for="speed">1×</output></label>
+      <label class="field" title="How much clock time one move takes, relative to one comparison">A move costs
+        <select id="moveCost"><option value="0">nothing</option><option value="1" selected>¼ comparison</option><option value="4">1 comparison</option></select>
+      </label>
+    </div>
+  </div>
+
+  <p class="verdict" id="verdict" role="status"></p>
+  <ul class="legend" aria-label="Bar colors">
+    <li style="--c:var(--raw)"><i></i>Unsorted</li>
+    <li style="--c:var(--run)"><i></i>Run, already in order</li>
+    <li style="--c:var(--spike)"><i></i>Ejected spike</li>
+    <li style="--c:var(--pocket)"><i></i>Outlier pocket</li>
+    <li style="--c:var(--active)"><i></i>Comparing, or below the pivot</li>
+    <li style="--c:var(--done)"><i></i>Merged or sorted</li>
+  </ul>
+
+  <div class="panels" id="panels"></div>
+  <div class="totals" id="totals"></div>
+
+  <div class="notes">
+    <section>
+      <h3>What to look for</h3>
+      <p>Laminar Sort follows a run even when a value does not fit. Misfits slide into a pocket at the end of the run, and spikes that got in by mistake are ejected later. The small pocket is sorted by itself, then merged back while long stretches of the run stay put. pdqsort has to partition the whole array; Timsort ends its run at the first misfit.</p>
+    </section>
+    <section>
+      <h3>How it is counted</h3>
+      <p>Each algorithm really sorts the array in your browser, and the animation replays its log. A move is one value written to a new slot, in the array or in scratch, so a swap is two. Laminar Sort uses the settings its <a href="https://github.com/DaniG2k/laminar-sort/blob/main/docs/spec.md">specification</a> gives for costly comparisons, with one change: merges split into four chains from 24 values per side instead of 64, so you can see it at this size.</p>
+    </section>
+    <section>
+      <h3>What counts leave out</h3>
+      <p>This page counts work, not time. Timsort often needs fewer comparisons on random data, few unique values or clean ramps, and it is stable, which the other two are not. Laminar Sort is built so that its inner loops avoid branches the processor would guess wrong, and no counter here shows that. Timings are in the <a href="https://github.com/DaniG2k/laminar-sort/blob/main/docs/benchmarks.md">benchmarks</a>.</p>
+    </section>
+  </div>
+</main>
+<footer><kbd>Space</kbd> play or pause &ensp; <kbd>←</kbd> <kbd>→</kbd> step &ensp; <kbd>R</kbd> reset &ensp; <kbd>N</kbd> reshuffle</footer>
+<div id="tip" hidden></div>
+
+<script id="core">
+/* =====================================================================================
+   CORE: three real sorts, one recorder. No DOM in this block, so it also runs under Node.
+
+   Each sort works on a Tape: a memory of 2n cells (the array, then n cells of scratch) that
+   performs every comparison and every element move for real and logs it. The page replays the
+   logs; it never invents a step. A move is one value written to a new cell, so a swap is two
+   moves, and storing a value back where it already is counts as none, for any of the three.
+   ===================================================================================== */
+const Core = (() => {
+  "use strict";
+
+  // Cell states. HOLE: the value has moved on, the cell is waiting to be written. EMPTY: unused scratch.
+  const RAW = 0, RUN = 1, SPIKE = 2, POCKET = 3, ACTIVE = 4, DONE = 5, HOLE = 6, EMPTY = 7;
+  // Event kinds.
+  const CMP = 0, PUT = 1, SWAP = 2, PAINT = 3, SAY = 4, MARK = 5;
+
+  class Tape {
+    constructor(input) {
+      const n = input.length;
+      this.n = n;
+      this.m = input.concat(new Array(n).fill(0));
+      this.st = new Array(2 * n).fill(RAW, 0, n).fill(EMPTY, n);
+      this.ev = [];
+      this.cmps = 0; this.moves = 0;
+      this.lastSay = ""; this.lastMark = "";
+    }
+    log(e) { this.ev.push(e); }
+    // a[i] < a[j]
+    less(i, j) { this.cmps++; this.log({ k: CMP, a: i, b: j }); return this.m[i] < this.m[j]; }
+    // The same with one or both sides held in a register; a hint is the cell to light up, or -1.
+    lessVV(v, hintV, w, hintW) { this.cmps++; this.log({ k: CMP, a: hintV, b: hintW }); return v < w; }
+    lessV(v, hint, j) { return this.lessVV(v, hint, this.m[j], j); }
+    lessR(i, v, hint) { return this.lessVV(this.m[i], i, v, hint); }
+    // Move cell src to cell dst; src becomes a hole.
+    mv(dst, src, state = this.st[src]) {
+      if (dst === src) { this.paint(dst, dst + 1, state); return; }
+      this.moves++;
+      const v = this.m[src];
+      this.m[dst] = v; this.st[dst] = state; this.st[src] = HOLE;
+      this.log({ k: PUT, a: dst, b: src, v, s: state });
+    }
+    // Lift a cell into a register (free), and put a register value into a cell (one move).
+    lift(i) { this.paint(i, i + 1, HOLE); return this.m[i]; }
+    put(dst, v, state) {
+      this.moves++;
+      this.m[dst] = v; this.st[dst] = state;
+      this.log({ k: PUT, a: dst, b: -1, v, s: state });
+    }
+    swap(i, j) {
+      if (i === j) return;
+      this.moves += 2;
+      [this.m[i], this.m[j]] = [this.m[j], this.m[i]];
+      [this.st[i], this.st[j]] = [this.st[j], this.st[i]];
+      this.log({ k: SWAP, a: i, b: j });
+    }
+    paint(lo, hi, state) {
+      let change = false;
+      for (let i = lo; i < hi; i++) if (this.st[i] !== state) { this.st[i] = state; change = true; }
+      if (change) this.log({ k: PAINT, a: lo, b: hi, s: state });
+    }
+    say(phase, text, big = false) {
+      if (this.lastSay === phase + text) return;
+      this.lastSay = phase + text;
+      this.log({ k: SAY, phase, text, big });
+    }
+    // Labelled brackets under the bars: [[lo, hi, text], ...]
+    mark(list) {
+      const key = JSON.stringify(list);
+      if (key === this.lastMark) return;
+      this.lastMark = key;
+      this.log({ k: MARK, list });
+    }
+    clearScratch() { this.paint(this.n, 2 * this.n, EMPTY); }
+    finish() {
+      this.clearScratch();
+      this.paint(0, this.n, DONE);
+      this.mark(this.n ? [[0, this.n, "Sorted"]] : []);
+      this.say("Done", this.n < 2 ? "Nothing to sort." : `Sorted with ${this.cmps} comparisons and ${this.moves} moves.`, true);
+    }
+  }
+
+  // When does each event happen on the shared clock? A comparison takes TICK units and a move takes
+  // `moveUnits`; repaints and captions take no time, so they appear together with the step before them.
+  const TICK = 4;
+  const schedule = (tape, moveUnits) => {
+    const at = new Int32Array(tape.ev.length);
+    let now = 0;
+    tape.ev.forEach((e, i) => {
+      now += e.k === CMP ? TICK : e.k === PUT ? moveUnits : e.k === SWAP ? 2 * moveUnits : 0;
+      at[i] = now;
+    });
+    return { at, end: now };
+  };
+
+  // Applies the log up to clock time t. Used by the page to draw and by the tests to check the log.
+  class Replay {
+    constructor(tape, input, plan) { this.tape = tape; this.input = input; this.plan = plan; this.reset(); }
+    reset() {
+      const n = this.input.length;
+      this.m = this.input.concat(new Array(n).fill(0));
+      this.st = new Array(2 * n).fill(RAW, 0, n).fill(EMPTY, n);
+      this.k = 0; this.t = 0; this.cmps = 0; this.moves = 0;
+      this.phase = ""; this.text = ""; this.big = false; this.marks = [];
+    }
+    get done() { return this.k === this.tape.ev.length; }
+    seek(t, onEvent) {
+      if (t < this.t) this.reset();
+      this.t = t;
+      const ev = this.tape.ev, at = this.plan.at;
+      while (this.k < ev.length && at[this.k] <= t) {
+        const e = ev[this.k++];
+        switch (e.k) {
+          case CMP: this.cmps++; break;
+          case PUT:
+            this.moves++;
+            this.m[e.a] = e.v; this.st[e.a] = e.s;
+            if (e.b >= 0) this.st[e.b] = HOLE;
+            break;
+          case SWAP:
+            this.moves += 2;
+            [this.m[e.a], this.m[e.b]] = [this.m[e.b], this.m[e.a]];
+            [this.st[e.a], this.st[e.b]] = [this.st[e.b], this.st[e.a]];
+            break;
+          case PAINT: this.st.fill(e.s, e.a, e.b); break;
+          case SAY: this.phase = e.phase; this.text = e.text; this.big = e.big; break;
+          case MARK: this.marks = e.list; break;
+        }
+        if (onEvent) onEvent(e);
+      }
+    }
+  }
+
+  const floorLg = (n) => 31 - Math.clz32(n);
+  const iroot = (n, k) => { let r = 1; while ((r + 1) ** k <= n) r++; return r; };
+  // First t in [0, n) for which pred(t) is false, or n.
+  const partitionPoint = (n, pred) => {
+    let lo = 0;
+    while (lo < n) { const mid = lo + ((n - lo) >> 1); if (pred(mid)) lo = mid + 1; else n = mid; }
+    return lo;
+  };
+
+  /* -----------------------------------------------------------------------------------
+     Laminar Sort v2, after docs/spec.md, with the constants the spec prescribes when
+     comparisons are what costs: T_SMALL = 32, SPARSE_RATIO = 8, scratch n/2, 4 chains.
+     The only departure is DENSE_MIN, the shorter-side length from which a merge is split
+     into chains: 64 in the library, 24 here, so that the split is visible at these sizes.
+     ----------------------------------------------------------------------------------- */
+  const NETWORKS = {   // spec §4.2: one string per size, layers separated by "/"
+    2: "0,1", 3: "0,2/0,1/1,2", 4: "0,2 1,3/0,1 2,3/1,2",
+    5: "0,3 1,4/0,2 1,3/0,1 2,4/1,2 3,4/2,3",
+    6: "0,5 1,3 2,4/1,2 3,4/0,3 2,5/0,1 2,3 4,5/1,2 3,4",
+    7: "0,6 2,3 4,5/0,2 1,4 3,6/0,1 2,5 3,4/1,2 4,6/2,3 4,5/1,2 3,4 5,6",
+    8: "0,2 1,3 4,6 5,7/0,4 1,5 2,6 3,7/0,1 2,3 4,5 6,7/2,4 3,5/1,4 3,6/1,2 3,4 5,6",
+    9: "0,3 1,7 2,5 4,8/0,7 2,4 3,8 5,6/0,2 1,3 4,5 7,8/1,4 3,6 5,7/0,1 2,4 3,5 6,8/2,3 4,5 6,7/1,2 3,4 5,6",
+    10: "0,8 1,9 2,7 3,5 4,6/0,2 1,4 5,8 7,9/0,3 2,4 5,7 6,9/0,1 3,6 8,9/1,5 2,3 4,8 6,7/1,2 3,5 4,6 7,8/2,3 4,5 6,7/3,4 5,6",
+    11: "0,9 1,6 2,4 3,7 5,8/0,1 3,5 4,10 6,9 7,8/1,3 2,5 4,7 8,10/0,4 1,2 3,7 5,9 6,8/0,1 2,6 4,5 7,8 9,10/2,4 3,6 5,7 8,9/1,2 3,4 5,6 7,8/2,3 4,5 6,7",
+    12: "0,8 1,7 2,6 3,11 4,10 5,9/0,1 2,5 3,4 6,9 7,8 10,11/0,2 1,6 5,10 9,11/0,3 1,2 4,6 5,7 8,11 9,10/1,4 3,5 6,8 7,10/1,3 2,5 6,9 8,10/2,3 4,5 6,7 8,9/4,6 5,7/3,4 5,6 7,8",
+    13: "0,12 1,10 2,9 3,7 5,11 6,8/1,6 2,3 4,11 7,9 8,10/0,4 1,2 3,6 7,8 9,10 11,12/4,6 5,9 8,11 10,12/0,5 3,8 4,7 6,11 9,10/0,1 2,5 6,9 7,8 10,11/1,3 2,4 5,6 9,10/1,2 3,4 5,7 6,8/2,3 4,5 6,7 8,9/3,4 5,6",
+    14: "0,1 2,3 4,5 6,7 8,9 10,11 12,13/0,2 1,3 4,8 5,9 10,12 11,13/0,4 1,2 3,7 5,8 6,10 9,13 11,12/0,6 1,5 3,9 4,10 7,13 8,12/2,10 3,11 4,6 7,9/1,3 2,8 5,11 6,7 10,12/1,4 2,6 3,5 7,11 8,10 9,12/2,4 3,6 5,8 7,10 9,11/3,4 5,6 7,8 9,10/6,7",
+    15: "1,2 3,10 4,14 5,8 6,13 7,12 9,11/0,14 1,5 2,8 3,7 6,9 10,12 11,13/0,7 1,6 2,9 4,10 5,11 8,13 12,14/0,6 2,4 3,5 7,11 8,10 9,12 13,14/0,3 1,2 4,7 5,9 6,8 10,11 12,13/0,1 2,3 4,6 7,9 10,12 11,13/1,2 3,5 8,10 11,12/3,4 5,6 7,8 9,10/2,3 4,5 6,7 8,9 10,11/5,6 7,8",
+    16: "0,13 1,12 2,15 3,14 4,8 5,6 7,11 9,10/0,5 1,7 2,9 3,4 6,13 8,14 10,15 11,12/0,1 2,3 4,5 6,8 7,9 10,11 12,13 14,15/0,2 1,3 4,10 5,11 6,7 8,9 12,14 13,15/1,2 3,12 4,6 5,7 8,10 9,11 13,14/1,4 2,6 5,8 7,10 9,13 11,14/2,4 3,6 9,12 11,13/3,5 6,8 7,9 10,12/3,4 5,6 7,8 9,10 11,12/6,7 8,9",
+  };
+  for (const n in NETWORKS) NETWORKS[n] = NETWORKS[n].split(/[ /]/).map((c) => c.split(",").map(Number));
+
+  const M64 = (1n << 64n) - 1n;
+
+  function laminarSort(t, { denseMin = 24 } = {}) {
+    const n = t.n, S = n;    // S: first scratch cell
+    const T_SMALL = 32, SPARSE_RATIO = 8, CHAINS = 4, KAPPA = 3;
+    if (n < 2) { t.finish(); return; }
+
+    // ---- leaves (spec §4) ----
+    const netSort = (lo, len) => {
+      for (const [i, j] of NETWORKS[len] || []) if (t.less(lo + j, lo + i)) t.swap(lo + i, lo + j);
+    };
+    const smallSort = (lo, len, done, what) => {
+      if (len <= 16) {
+        if (len > 1) t.say("Network", `Sorting network: ${NETWORKS[len].length} fixed compare-exchanges order ${what} of ${len}`);
+        netSort(lo, len);
+      } else {
+        const h = len >> 1;
+        t.say("Network", `Two sorting networks order ${what} of ${len}, half and half`);
+        netSort(lo, h);
+        netSort(lo + h, len - h);
+        t.say("Network", `Two-ended merge: smallest values fill from the left, largest from the right`);
+        for (let i = 0; i < len; i++) t.mv(S + i, lo + i);
+        let l = S, r = S + h, le = S + h, re = S + len, of = lo, ob = lo + len;
+        for (let k = 0; k < h; k++) {
+          if (t.less(r, l)) t.mv(of++, r++, done); else t.mv(of++, l++, done);
+          if (t.less(re - 1, le - 1)) t.mv(--ob, --le, done); else t.mv(--ob, --re, done);
+        }
+        if (len & 1) t.mv(of, l < le ? l : r, done);
+        t.clearScratch();
+      }
+      t.paint(lo, lo + len, done);
+    };
+
+    // ---- quicksort core (spec §5) ----
+    let rng = 0n;
+    const nextRandom = () => {
+      rng ^= (rng << 13n) & M64; rng ^= rng >> 7n; rng ^= (rng << 17n) & M64;
+      return rng;
+    };
+    const med3 = (a, b, c) => {
+      if (a === b || a === c) return a;
+      if (b === c) return b;
+      const ab = t.less(a, b), bc = t.less(b, c), ac = t.less(a, c);
+      return ab === bc ? b : ab === ac ? c : a;
+    };
+    const pseudomedian = (lo, len, h) => {
+      if (h > 1) return med3(pseudomedian(lo, len, h - 1), pseudomedian(lo, len, h - 1), pseudomedian(lo, len, h - 1));
+      const x = nextRandom(), mask = (1n << 21n) - 1n, N = BigInt(len);
+      const at = (field) => lo + Number((field * N) >> 21n);
+      return med3(at(x >> 43n), at((x >> 22n) & mask), at((x >> 1n) & mask));
+    };
+    const sampleHeight = (len) => { const h = [154, 850, 5178, 33294].findIndex((x) => len <= x); return h < 0 ? 5 : h + 1; };
+
+    // Cyclic Lomuto: afterwards pred holds exactly on the first k cells; returns k.
+    const partition = (lo, len, pred, base) => {
+      if (len === 0) return 0;
+      const tmp = t.lift(lo);
+      let gap = 0, lt = 0;
+      for (let r = 1; r < len; r++) {
+        const c = pred(t.m[lo + r], lo + r);
+        t.mv(lo + gap, lo + lt, base);
+        t.mv(lo + lt, lo + r, c ? ACTIVE : base);
+        gap = r;
+        if (c) lt++;
+      }
+      const c = pred(tmp, lo + gap);
+      t.mv(lo + gap, lo + lt, base);
+      t.put(lo + lt, tmp, c ? ACTIVE : base);
+      return lt + (c ? 1 : 0);
+    };
+
+    const heapsort = (lo, len, done) => {
+      t.say("Heapsort", "Too many lopsided splits: heapsort takes over to guarantee n log n", true);
+      const sift = (i, m) => {
+        const st = t.st[lo + i], x = t.lift(lo + i);
+        for (;;) {
+          let c = 2 * i + 1;
+          if (c >= m) break;
+          if (c + 1 < m && t.less(lo + c, lo + c + 1)) c++;
+          if (!t.lessV(x, -1, lo + c)) break;
+          t.mv(lo + i, lo + c);
+          i = c;
+        }
+        t.put(lo + i, x, st);
+      };
+      for (let i = (len >> 1) - 1; i >= 0; i--) sift(i, len);
+      for (let m = len - 1; m > 0; m--) { t.swap(lo, lo + m); t.paint(lo + m, lo + m + 1, done); sift(0, m); }
+      t.paint(lo, lo + len, done);
+    };
+
+    const quicksort = (lo, len, anc, budget, base, done) => {
+      for (;;) {
+        if (len <= T_SMALL) { smallSort(lo, len, done, base === POCKET ? "the outlier pocket" : "a block"); return; }
+        if (budget === 0) { heapsort(lo, len, done); return; }
+        t.say("Quicksort", `Picking a pivot: the median of random samples from ${len} values`);
+        const pi = pseudomedian(lo, len, sampleHeight(len)), eighth = len >> 3;
+
+        if (anc >= 0 && !t.less(anc, pi)) {   // Rule A
+          t.say("Quicksort", "The pivot equals an earlier pivot: strip out every copy of it in one pass");
+          const p = t.m[pi];
+          const eq = partition(lo, len, (v, i) => !t.lessVV(p, anc, v, i), base);
+          t.paint(lo, lo + eq, done);
+          if (eq < eighth) budget--;
+          lo += eq; len -= eq; anc = -1;
+          continue;
+        }
+
+        t.swap(lo, pi);
+        t.say("Quicksort", `Branchless partition: values below the pivot (${t.m[lo]}) collect on the left`);
+        const p = t.m[lo];
+        t.paint(lo, lo + 1, ACTIVE);
+        const lt = partition(lo + 1, len - 1, (v, i) => t.lessVV(v, i, p, lo), base);
+        t.swap(lo, lo + lt);
+        t.paint(lo, lo + len, base);
+        t.paint(lo + lt, lo + lt + 1, done);
+        const nl = lt;
+        let rlo = lo + lt + 1, nr = len - 1 - lt, ranc = lo + lt;
+        if (nl < eighth) {                    // Rule C
+          t.say("Quicksort", "Few values were below the pivot: strip out the ones equal to it");
+          const eq = partition(rlo, nr, (v, i) => !t.lessVV(p, ranc, v, i), base);
+          t.paint(rlo, rlo + nr, base);
+          t.paint(rlo, rlo + eq, done);
+          rlo += eq; nr -= eq; ranc = -1;
+        }
+        if (Math.max(nl, nr) > len - eighth) budget--;
+        if (nl < nr) { quicksort(lo, nl, anc, budget, base, done); lo = rlo; len = nr; anc = ranc; }
+        else { quicksort(rlo, nr, ranc, budget, base, done); len = nl; }
+      }
+    };
+    const quicksortTop = (lo, len, base, done) => {
+      if (len < 2) { t.paint(lo, lo + len, done); return; }
+      rng = ((BigInt(len) * 0x9E3779B97F4A7C15n) & M64) | 1n;
+      t.paint(lo, lo + len, base);
+      quicksort(lo, len, -1, floorLg(len) + 1, base, done);
+    };
+
+    if (n <= T_SMALL) { smallSort(0, n, DONE, "all"); t.finish(); return; }
+
+    // ---- labelled regions under the bars ----
+    let regions = [];
+    const showRegions = (live = []) => t.mark(regions.concat(live).map((r) => [r[0], r[1], `${r[2]} ${r[1] - r[0]}`]));
+    const setRegion = (lo, hi, name) => {
+      regions = regions.filter((r) => r[1] <= lo || r[0] >= hi).concat([[lo, hi, name]]).sort((a, b) => a[0] - b[0]);
+      showRegions();
+    };
+
+    // ---- run scanner (spec §6) ----
+    const root = iroot(n, 2), cube = iroot(n, 3);
+    const minRun = Math.max(32, Math.min(2 * root, 256), root >> 2), maxStride = Math.max(32, cube * cube);
+    let stride = 8;
+    const queue = [];
+
+    // The tolerant extension of the strict run a[i..j), spec §6.3 line by line.
+    const scanChain = (i, j, desc) => {
+      const breaks = (x, y) => (desc ? t.less(y, x) : t.less(x, y));   // a[x] must not follow a[y]
+      let w = j, k = j, top = j, r = 0, c = 0;
+      const live = () => showRegions(k > w ? [[i, w, "Run"], [w, k, "Pocket"]] : [[i, w, "Run"]]);
+      t.say("Scan", "The run just broke. Instead of giving up, the tolerant scan sets misfits aside", true);
+      while (k < n) {
+        if (!breaks(k, w - 1)) {                                       // accept
+          if (w !== k) {
+            t.swap(w, k);
+            t.say("Scan", "Back on track: the value joins the run and the pocket slides one slot right");
+          }
+          t.paint(w, w + 1, RUN);
+          w++; k++; r = 0;
+          if (w > top) { top = w; c = 0; }
+          else if (breaks(w - 2, w - 1)) c = 0;
+          live();
+          continue;
+        }
+        let evict = !breaks(k, w - 2);
+        if (!evict && r > 0 && w - i > 2) {                            // lagged pop
+          w--;
+          t.paint(w, w + 1, SPIKE);
+          t.say("Scan", "Lagged-pop: ejecting spike cluster into outlier pocket", true);
+          evict = !breaks(k, w - 2);
+        }
+        if (evict) {
+          t.swap(w - 1, k);
+          t.paint(w - 1, w, RUN);
+          t.paint(k, k + 1, SPIKE);
+          t.say("Scan", "Evict: the run's tip was a spike, so it trades places with the newcomer", true);
+          r = 0;
+        } else {
+          t.paint(k, k + 1, POCKET);
+          t.say("Scan", "Reject: this value does not fit the run, so it goes to the outlier pocket", true);
+          r++;
+        }
+        k++; c++;
+        live();
+        if (k - w > (w - i) >> 1 || c === 32) {
+          const undo = r > 1 ? r - 1 : 0, end = k - r;
+          const w2 = Math.min(w + undo, end);
+          t.say("Scan", "Too many misfits in a row: close the run and hand the last few back", true);
+          t.paint(w, w2, RUN);
+          t.paint(end, k, RAW);
+          return [w2, end];
+        }
+      }
+      return [w, n];
+    };
+
+    const probe = (p) => {
+      t.say("Scan", "Prefilter: 8 comparisons on 5 neighbours tell whether a run could start here");
+      let down = 0, up = 0;
+      for (let q = 0; q < 4; q++) { if (t.less(p + q + 1, p + q)) down++; if (t.less(p + q, p + q + 1)) up++; }
+      if (down && up) { t.say("Scan", "Prefilter: no order here, so skip ahead"); return { w: p, end: p, desc: false }; }
+      let desc = down > 0, j = p + 5;
+      const grow = () => { t.paint(p, j, RUN); showRegions([[p, j, "Run"]]); };
+      t.say("Scan", `Strict extend: a ${desc ? "falling" : "rising"} run grows by one comparison per value`);
+      grow();
+      if (!desc) {
+        while (j < n && !t.less(j, j - 1)) { j++; grow(); }
+        if (j < n && !t.less(p, j - 1)) { desc = true; j++; grow(); }   // a plateau, then a drop
+      }
+      if (desc) while (j < n && !t.less(j - 1, j)) { j++; grow(); }
+      if (j < n && j - p >= 8) { const [w, end] = scanChain(p, j, desc); return { w, end, desc }; }
+      return { w: j, end: j, desc };
+    };
+
+    const nextPiece = (i) => {
+      if (queue.length) return queue.shift();
+      const rem = n - i;
+      let skipped = 0;
+      while (rem - skipped >= minRun) {
+        const p = i + skipped, pr = probe(p);
+        if (pr.w - p >= minRun) {
+          if (skipped) { setRegion(i, p, "Unsorted"); queue.push({ len: skipped, sorted: false }); }
+          setRegion(p, pr.w, "Run");
+          if (pr.end > pr.w) setRegion(pr.w, pr.end, "Pocket");
+          if (pr.desc) {
+            t.say("Reverse", "The run was falling: flip it in place so it rises", true);
+            for (let x = p, y = pr.w - 1; x < y; x++, y--) t.swap(x, y);
+          }
+          stride = 8;
+          queue.push({ len: pr.w - p, sorted: true });
+          if (pr.end > pr.w) queue.push({ len: pr.end - pr.w, sorted: false, pocket: true });
+          return queue.shift();
+        }
+        if (pr.end > p) t.say("Scan", `Only ${pr.w - p} in a row. Under ${minRun}, a run is not worth a merge, so it stays unsorted`);
+        t.paint(p, pr.end, RAW);
+        skipped += Math.max(stride, pr.end - p);
+        stride = Math.min(2 * stride, maxStride);
+        if (skipped >= rem) break;
+        if (skipped >= maxStride) { setRegion(i, i + skipped, "Unsorted"); return { len: skipped, sorted: false }; }
+      }
+      setRegion(i, n, "Unsorted");
+      return { len: rem, sorted: false };
+    };
+
+    // ---- galloping searches in sorted cells [b, e), the needle being cell z (spec §8) ----
+    const firstGt = (b, e, z, s = 32) => {
+      while (e - b >= s && !t.less(z, b + s - 1)) { b += s; s *= 2; }
+      return b + partitionPoint(Math.min(s - 1, e - b), (q) => !t.less(z, b + q));
+    };
+    const firstGe = (b, e, z, s = 32) => {
+      while (e - b >= s && t.less(b + s - 1, z)) { b += s; s *= 2; }
+      return b + partitionPoint(Math.min(s - 1, e - b), (q) => t.less(b + q, z));
+    };
+    const suffixGt = (b, e, z, s = 32) => {
+      while (e - b >= s && t.less(z, e - s)) { e -= s; s *= 2; }
+      const len = Math.min(s - 1, e - b), from = e - len;
+      return from + partitionPoint(len, (q) => !t.less(z, from + q));
+    };
+    const suffixGe = (b, e, z, s = 32) => {
+      while (e - b >= s && !t.less(e - s, z)) { e -= s; s *= 2; }
+      const len = Math.min(s - 1, e - b), from = e - len;
+      return from + partitionPoint(len, (q) => t.less(from + q, z));
+    };
+    const copyUp = (dst, src, len, st) => { for (let q = 0; q < len; q++) t.mv(dst + q, src + q, st); };
+    const copyDown = (dst, src, len, st) => { for (let q = len - 1; q >= 0; q--) t.mv(dst + q, src + q, st); };
+
+    // ---- merges (spec §8.3-§8.5); the shorter run is already in scratch ----
+    const SPARSE_BLOCKS = 8, GALLOP_SPARSE = 32;
+
+    // Short run in scratch precedes the long run at R = lo + nl. Fills from the front.
+    const sparseLeft = (lo, nl, nr) => {
+      const R = lo + nl;
+      let li = 0, r = 0, streak = 0;
+      while (nl - li > 3 && r !== nr) {
+        const x = S + li, before = r;
+        let blocks = 0, galloped = false;
+        while (nr - r >= 4 && t.less(R + r + 3, x)) {
+          if (blocks === SPARSE_BLOCKS) {
+            const q = firstGe(R + r, R + nr, x) - R;
+            copyUp(lo + li + r, R + r, q - r, DONE); r = q; galloped = true;
+            break;
+          }
+          copyUp(lo + li + r, R + r, 4, DONE); r += 4; blocks++;
+        }
+        if (!galloped && nr - r >= 3) {
+          const c = t.less(R + r, x) + t.less(R + r + 1, x) + t.less(R + r + 2, x);
+          copyUp(lo + li + r, R + r, c, DONE); r += c;
+        } else while (r !== nr && t.less(R + r, x)) { t.mv(lo + li + r, R + r, DONE); r++; }
+        t.mv(lo + li + r, x, DONE); li++;
+        streak = r === before ? streak + 1 : 0;
+        if (streak >= GALLOP_SPARSE && r !== nr) {
+          streak = 0;
+          const q = firstGt(S + li, S + nl, R + r) - S;
+          copyUp(lo + li + r, S + li, q - li, DONE); li = q;
+        }
+      }
+      while (li !== nl && r !== nr) {
+        const q = firstGe(R + r, R + nr, S + li, 1) - R;
+        copyUp(lo + li + r, R + r, q - r, DONE); r = q;
+        t.mv(lo + li + r, S + li, DONE); li++;
+      }
+      copyUp(lo + li + r, S + li, nl - li, DONE);
+    };
+
+    // Long run at lo precedes the short run in scratch. Fills from the back.
+    const sparseRight = (lo, nl, nr) => {
+      let l = nl, s = nr, streak = 0;
+      while (s > 3 && l !== 0) {
+        const x = S + s - 1, before = l;
+        let blocks = 0, galloped = false;
+        while (l >= 4 && t.less(x, lo + l - 4)) {
+          if (blocks === SPARSE_BLOCKS) {
+            const p = suffixGt(lo, lo + l, x) - lo;
+            copyDown(lo + p + s, lo + p, l - p, DONE); l = p; galloped = true;
+            break;
+          }
+          copyDown(lo + l - 4 + s, lo + l - 4, 4, DONE); l -= 4; blocks++;
+        }
+        if (!galloped && l >= 3) {
+          const c = t.less(x, lo + l - 3) + t.less(x, lo + l - 2) + t.less(x, lo + l - 1);
+          copyDown(lo + l - c + s, lo + l - c, c, DONE); l -= c;
+        } else while (l !== 0 && t.less(x, lo + l - 1)) { t.mv(lo + l - 1 + s, lo + l - 1, DONE); l--; }
+        t.mv(lo + l + s - 1, x, DONE); s--;
+        streak = l === before ? streak + 1 : 0;
+        if (streak >= GALLOP_SPARSE && l !== 0) {
+          streak = 0;
+          const p = suffixGe(S, S + s, lo + l - 1) - S;
+          copyDown(lo + l + p, S + p, s - p, DONE); s = p;
+        }
+      }
+      while (s !== 0 && l !== 0) {
+        const p = suffixGt(lo, lo + l, S + s - 1, 1) - lo;
+        copyDown(lo + p + s, lo + p, l - p, DONE); l = p;
+        t.mv(lo + l + s - 1, S + s - 1, DONE); s--;
+      }
+      copyDown(lo + l, S, s, DONE);
+    };
+
+    const mergeForward = (lo, nl, nr) => {
+      let l = S, r = lo + nl, out = lo;
+      const le = S + nl, re = lo + nl + nr;
+      while (l !== le && r !== re) t.less(r, l) ? t.mv(out++, r++, DONE) : t.mv(out++, l++, DONE);
+      copyUp(out, l, le - l, DONE);
+    };
+    const mergeBackward = (lo, nl, nr) => {
+      let l = nl, r = nr, out = lo + nl + nr;
+      while (l !== 0 && r !== 0) t.less(S + r - 1, lo + l - 1) ? t.mv(--out, lo + --l, DONE) : t.mv(--out, S + --r, DONE);
+      copyDown(lo, S, r, DONE);
+    };
+
+    // Co-rank cuts split the output into CHAINS regions that merge independently, interleaved.
+    // (The library's GALLOP_DENSE escape needs 128 outputs from one side of one chain, which
+    // cannot happen below n = 512.)
+    const corankCuts = (L, nl, R, nr) => {
+      const m = nl + nr, ci = [0], cj = [0];
+      for (let p = 1; p < CHAINS; p++) {
+        const h = Math.floor(m / CHAINS) * p;
+        const a = Math.max(h > nr ? h - nr : 0, ci[p - 1]), b = Math.min(h - cj[p - 1], nl);
+        ci[p] = a + partitionPoint(b - a, (q) => !t.less(R + h - (a + q) - 1, L + a + q));
+        cj[p] = h - ci[p];
+      }
+      ci.push(nl); cj.push(nr);
+      return [ci, cj];
+    };
+    const chainsForward = (lo, nl, nr) => {
+      const R = lo + nl, [ci, cj] = corankCuts(S, nl, R, nr), ch = [];
+      t.say("Merge", "Each chain's slice shifts to the end of its own region, leaving room to write", true);
+      t.mark(ci.slice(1).map((_, p) => [lo + ci[p] + cj[p], lo + ci[p + 1] + cj[p + 1], `Chain ${p + 1}`]));
+      for (let p = 0; p < CHAINS; p++) {
+        const len = cj[p + 1] - cj[p], to = lo + ci[p + 1] + cj[p];
+        copyUp(to, R + cj[p], len);
+        ch.push({ l: S + ci[p], le: S + ci[p + 1], r: to, re: to + len, out: lo + ci[p] + cj[p] });
+      }
+      t.say("Merge", `Co-rank merge: ${CHAINS} independent chains zip the two runs together at once`, true);
+      for (let busy = true; busy;) {
+        busy = false;
+        for (const c of ch) if (Math.min(c.le - c.l, c.re - c.r) >= 2) {
+          busy = true;
+          t.less(c.r, c.l) ? t.mv(c.out++, c.r++, DONE) : t.mv(c.out++, c.l++, DONE);
+        }
+      }
+      for (const c of ch) {     // one side is down to its last value: search for its place
+        if (c.l !== c.le && c.r !== c.re) {
+          if (c.le - c.l === 1) {
+            const q = firstGe(c.r, c.re, c.l);
+            copyUp(c.out, c.r, q - c.r, DONE); c.out += q - c.r; c.r = q;
+          } else {
+            const q = firstGt(c.l, c.le, c.r);
+            copyUp(c.out, c.l, q - c.l, DONE); c.out += q - c.l; c.l = q;
+            t.mv(c.out++, c.r++, DONE);
+          }
+        }
+        copyUp(c.out, c.l, c.le - c.l, DONE);
+      }
+    };
+    const chainsBackward = (lo, nl, nr) => {
+      const [ci, cj] = corankCuts(lo, nl, S, nr), ch = [];
+      t.say("Merge", "Each chain's slice shifts to the start of its own region, leaving room to write", true);
+      t.mark(ci.slice(1).map((_, p) => [lo + ci[p] + cj[p], lo + ci[p + 1] + cj[p + 1], `Chain ${p + 1}`]));
+      for (let p = CHAINS - 1; p >= 0; p--) {
+        const len = ci[p + 1] - ci[p], to = lo + ci[p] + cj[p];
+        copyDown(to, lo + ci[p], len);
+        ch.unshift({ l0: to, l: to + len, r0: S + cj[p], r: S + cj[p + 1], out: lo + ci[p + 1] + cj[p + 1] });
+      }
+      t.say("Merge", `Co-rank merge: ${CHAINS} independent chains zip the two runs together at once`, true);
+      for (let busy = true; busy;) {
+        busy = false;
+        for (const c of ch) if (Math.min(c.l - c.l0, c.r - c.r0) >= 2) {
+          busy = true;
+          t.less(c.r - 1, c.l - 1) ? t.mv(--c.out, --c.l, DONE) : t.mv(--c.out, --c.r, DONE);
+        }
+      }
+      for (const c of ch) {
+        if (c.l !== c.l0 && c.r !== c.r0) {
+          if (c.r - c.r0 === 1) {
+            const p = suffixGt(c.l0, c.l, c.r - 1);
+            c.out -= c.l - p; copyDown(c.out, p, c.l - p, DONE); c.l = p;
+          } else {
+            const p = suffixGe(c.r0, c.r, c.l - 1);
+            c.out -= c.r - p; copyDown(c.out, p, c.r - p, DONE); c.r = p;
+            t.mv(--c.out, --c.l, DONE);
+          }
+        }
+        copyDown(c.out - (c.r - c.r0), c.r0, c.r - c.r0, DONE);
+      }
+    };
+
+    const mergeAdjacent = (lo, mid, hi, names) => {
+      const LO = lo, HI = hi;
+      const finish = () => { t.clearScratch(); t.paint(LO, HI, DONE); setRegion(LO, HI, "Merged"); };
+      if (!t.less(mid, mid - 1)) { t.say("Merge", "The two pieces already line up: one comparison, no moves", true); finish(); return; }
+      if (t.less(hi - 1, lo)) {
+        t.say("Merge", "One piece lies entirely below the other: swap the two blocks whole", true);
+        const nl = mid - lo, nr = hi - mid;
+        if (nl <= nr) { copyUp(S, lo, nl); copyUp(lo, mid, nr, DONE); copyUp(lo + nr, S, nl, DONE); }
+        else { copyUp(S, mid, nr); copyDown(lo + nr, lo, nl, DONE); copyUp(lo, S, nr, DONE); }
+        finish(); return;
+      }
+      t.say("Merge", "Trim: binary searches skip the values that are already in their final place");
+      const placed = partitionPoint(mid - lo, (q) => !t.less(mid, lo + q));
+      const nr = partitionPoint(hi - mid, (q) => t.less(mid + q, mid - 1));
+      t.paint(lo, lo + placed, DONE);
+      t.paint(mid + nr, hi, DONE);
+      lo += placed;
+      const nl = mid - lo;
+      const forward = nl <= nr, short = Math.min(nl, nr), long = Math.max(nl, nr);
+      const sparse = short <= Math.floor(long / SPARSE_RATIO);
+      t.say("Merge", `Only the shorter side (${short} ${short === 1 ? "value" : "values"}) is copied to scratch`);
+      copyUp(S, forward ? lo : mid, short);
+      if (sparse) {
+        t.say("Merge", `Block-skip merging ${names} into laminar run: long stretches hop past four at a time`, true);
+        forward ? sparseLeft(lo, nl, nr) : sparseRight(lo, nl, nr);
+      } else if (short < denseMin) {
+        t.say("Merge", `Merging ${names} with the run, value by value`, true);
+        forward ? mergeForward(lo, nl, nr) : mergeBackward(lo, nl, nr);
+      } else {
+        t.say("Merge", "Co-rank search: a few comparisons cut the merge into 4 equal, independent parts", true);
+        forward ? chainsForward(lo, nl, nr) : chainsBackward(lo, nl, nr);
+      }
+      finish();
+    };
+
+    // ---- driver: Powersort stack with pristine-melt (spec §7) ----
+    const mergeRuns = (left, right) => {
+      if (left.len === 0) return right;
+      if (right.len === 0) return left;
+      const m = left.len + right.len, out = { start: left.start, len: m, sorted: false, pristine: false };
+      if (!left.sorted && !right.sorted) { setRegion(out.start, out.start + m, "Unsorted"); return out; }
+      let names = "one run";
+      if (left.sorted !== right.sorted) {
+        const s = left.sorted ? left : right, u = left.sorted ? right : left;
+        if (s.pristine && s.len * (floorLg(m) + 1) < KAPPA * m) {
+          t.say("Melt", `A run of ${s.len} is too short to pay for a merge here, so it melts into the unsorted block`, true);
+          t.paint(out.start, out.start + m, RAW);
+          setRegion(out.start, out.start + m, "Unsorted");
+          return out;
+        }
+        names = u.pocket ? "outlier pocket" : "sorted block";
+        quicksortTop(u.start, u.len, u.pocket ? POCKET : RAW, u.pocket ? POCKET : RUN);
+      }
+      mergeAdjacent(left.start, right.start, right.start + right.len, names);
+      out.sorted = true;
+      return out;
+    };
+    const power = (x, y) => {
+      const N = BigInt(n), d = ((BigInt(x) << 62n) / N) ^ ((BigInt(y) << 62n) / N);
+      return 64 - d.toString(2).length;
+    };
+
+    const stack = [];     // { run, power }, bottom entry is the dummy
+    let prev = { start: 0, len: 0, sorted: true, pristine: false }, idx = 0;
+    for (;;) {
+      let next = null, desired = 0;
+      if (idx < n) {
+        const pc = nextPiece(idx);
+        next = { start: idx, len: pc.len, sorted: pc.sorted, pristine: pc.sorted, pocket: !!pc.pocket };
+        desired = power(prev.start + idx, 2 * idx + pc.len);
+      }
+      while (stack.length > 1 && stack[stack.length - 1].power >= desired) prev = mergeRuns(stack.pop().run, prev);
+      if (idx >= n) break;
+      stack.push({ run: prev, power: desired });
+      idx += next.len;
+      prev = next;
+    }
+    if (!prev.sorted) quicksortTop(prev.start, prev.len, RAW, DONE);
+    t.finish();
+  }
+
+  /* -----------------------------------------------------------------------------------
+     pdqsort, after Orson Peters' pdqsort.h (the branching variant, which is the one a custom
+     comparator gets).
+     ----------------------------------------------------------------------------------- */
+  function pdqsort(t) {
+    const n = t.n;
+    const INSERTION = 24, NINTHER = 128, PARTIAL_LIMIT = 8;
+    if (n < 2) { t.finish(); return; }
+
+    const insertionSort = (lo, hi, guarded) => {
+      t.say("Insertion", `Insertion sort finishes a small block of ${hi - lo}`);
+      for (let cur = lo + 1; cur < hi; cur++) {
+        if (!t.less(cur, cur - 1)) continue;
+        let s = cur;
+        const x = t.lift(cur);
+        do { t.mv(s, s - 1); s--; } while ((!guarded || s !== lo) && t.lessV(x, -1, s - 1));
+        t.put(s, x, RAW);
+      }
+      t.paint(lo, hi, DONE);
+    };
+    const partialInsertionSort = (lo, hi) => {
+      let limit = 0;
+      for (let cur = lo + 1; cur < hi; cur++) {
+        if (!t.less(cur, cur - 1)) continue;
+        let s = cur;
+        const x = t.lift(cur);
+        do { t.mv(s, s - 1); s--; } while (s !== lo && t.lessV(x, -1, s - 1));
+        t.put(s, x, RAW);
+        limit += cur - s;
+        if (limit > PARTIAL_LIMIT) return false;
+      }
+      return true;
+    };
+    const sort2 = (a, b) => { if (t.less(b, a)) t.swap(a, b); };
+    const sort3 = (a, b, c) => { sort2(a, b); sort2(b, c); sort2(a, b); };
+
+    const partitionRight = (lo, hi) => {     // [< pivot] pivot [>= pivot]
+      const p = t.m[lo];
+      let first = lo, last = hi;
+      const up = () => { while (t.lessR(++first, p, lo)) t.paint(first, first + 1, ACTIVE); };
+      const down = () => { while (!t.lessR(--last, p, lo)); };
+      t.paint(lo, lo + 1, ACTIVE);
+      up();
+      if (first - 1 === lo) { while (first < last && !t.lessR(--last, p, lo)); } else down();
+      const already = first >= last;
+      while (first < last) { t.swap(first, last); t.paint(first, first + 1, ACTIVE); up(); down(); }
+      const pos = first - 1;
+      if (pos !== lo) { t.lift(lo); t.mv(lo, pos); t.put(pos, p, RAW); }
+      t.paint(lo, hi, RAW);
+      t.paint(pos, pos + 1, DONE);
+      return [pos, already];
+    };
+    const partitionLeft = (lo, hi) => {      // [== pivot] [> pivot]
+      const p = t.m[lo];
+      let first = lo, last = hi;
+      const down = () => { while (t.lessV(p, lo, --last)); };
+      down();
+      if (last + 1 === hi) { while (first < last && !t.lessV(p, lo, ++first)); } else while (!t.lessV(p, lo, ++first));
+      while (first < last) { t.swap(first, last); down(); while (!t.lessV(p, lo, ++first)); }
+      const pos = last;
+      if (pos !== lo) { t.lift(lo); t.mv(lo, pos); t.put(pos, p, RAW); }
+      t.paint(lo, pos + 1, DONE);
+      return pos;
+    };
+    const heapsort = (lo, len) => {
+      t.say("Heapsort", "Too many lopsided splits: heapsort takes over", true);
+      const sift = (i, m) => {
+        const x = t.lift(lo + i);
+        for (;;) {
+          let c = 2 * i + 1;
+          if (c >= m) break;
+          if (c + 1 < m && t.less(lo + c, lo + c + 1)) c++;
+          if (!t.lessV(x, -1, lo + c)) break;
+          t.mv(lo + i, lo + c); i = c;
+        }
+        t.put(lo + i, x, RAW);
+      };
+      for (let i = (len >> 1) - 1; i >= 0; i--) sift(i, len);
+      for (let m = len - 1; m > 0; m--) { t.swap(lo, lo + m); t.paint(lo + m, lo + m + 1, DONE); sift(0, m); }
+      t.paint(lo, lo + len, DONE);
+    };
+
+    const loop = (lo, hi, bad, leftmost) => {
+      for (;;) {
+        const size = hi - lo;
+        if (size) t.mark([[lo, hi, `Working on ${size}`]]);
+        if (size < INSERTION) { if (size) insertionSort(lo, hi, leftmost); return; }
+        const s2 = size >> 1;
+        t.say("Pivot", `Picking a pivot from ${size > NINTHER ? "nine" : "three"} fixed positions`);
+        if (size > NINTHER) {
+          sort3(lo, lo + s2, hi - 1); sort3(lo + 1, lo + s2 - 1, hi - 2); sort3(lo + 2, lo + s2 + 1, hi - 3);
+          sort3(lo + s2 - 1, lo + s2, lo + s2 + 1);
+          t.swap(lo, lo + s2);
+        } else sort3(lo + s2, lo, hi - 1);
+
+        if (!leftmost && !t.less(lo - 1, lo)) {
+          t.say("Partition", "The pivot equals its left neighbour: gather every copy of it");
+          lo = partitionLeft(lo, hi) + 1;
+          continue;
+        }
+        t.say("Partition", `Splitting ${size} values around the pivot (${t.m[lo]})`);
+        const [pos, already] = partitionRight(lo, hi);
+        const ls = pos - lo, rs = hi - (pos + 1);
+        if (ls < size >> 3 || rs < size >> 3) {
+          if (--bad === 0) { heapsort(lo, size); return; }
+          t.say("Shuffle", "Lopsided split: swap a few values around to break the pattern", true);
+          if (ls >= INSERTION) {
+            const q = ls >> 2;
+            t.swap(lo, lo + q); t.swap(pos - 1, pos - q);
+            if (ls > NINTHER) { t.swap(lo + 1, lo + q + 1); t.swap(lo + 2, lo + q + 2); t.swap(pos - 2, pos - (q + 1)); t.swap(pos - 3, pos - (q + 2)); }
+          }
+          if (rs >= INSERTION) {
+            const q = rs >> 2;
+            t.swap(pos + 1, pos + 1 + q); t.swap(hi - 1, hi - q);
+            if (rs > NINTHER) { t.swap(pos + 2, pos + 2 + q); t.swap(pos + 3, pos + 3 + q); t.swap(hi - 2, hi - (1 + q)); t.swap(hi - 3, hi - (2 + q)); }
+          }
+        } else if (already) {
+          t.say("Insertion", "The split needed no swaps, so try to finish with a few insertions", true);
+          if (partialInsertionSort(lo, pos) && partialInsertionSort(pos + 1, hi)) { t.paint(lo, hi, DONE); return; }
+          t.say("Insertion", "Too many values out of place: back to quicksort", true);
+        }
+        loop(lo, pos, bad, leftmost);
+        lo = pos + 1; leftmost = false;
+      }
+    };
+    loop(0, n, floorLg(n), true);
+    t.finish();
+  }
+
+  /* -----------------------------------------------------------------------------------
+     Timsort, after CPython's listobject.c / listsort.txt with the corrected merge invariant
+     (the version V8 also ships as Array.prototype.sort).
+     ----------------------------------------------------------------------------------- */
+  function timsort(t) {
+    const n = t.n, S = n, MIN_GALLOP = 7;
+    if (n < 2) { t.finish(); return; }
+    let minGallop = MIN_GALLOP;
+    const runs = [];     // { base, len }
+    const show = (extra = []) => t.mark(runs.map((r) => [r.base, r.base + r.len, `Run ${r.len}`]).concat(extra));
+
+    const countRun = (lo, hi) => {
+      let i = lo + 1;
+      const grow = () => { t.paint(lo, i, RUN); show([[lo, i, `Run ${i - lo}`]]); };
+      if (i === hi) { grow(); return 1; }
+      t.say("Scan", "Looking for a run that is already in order");
+      const desc = t.less(i, i - 1);
+      i++; grow();
+      t.say("Scan", `Following a ${desc ? "falling" : "rising"} run until the first value that breaks it`);
+      while (i < hi && t.less(i, i - 1) === desc) { i++; grow(); }
+      if (desc) {
+        t.say("Reverse", "The run was falling: flip it in place", true);
+        for (let x = lo, y = i - 1; x < y; x++, y--) t.swap(x, y);
+      }
+      return i - lo;
+    };
+    const binaryInsertion = (lo, hi, start) => {
+      for (; start < hi; start++) {
+        let l = lo, r = start;
+        const x = t.m[start];
+        do { const p = l + ((r - l) >> 1); if (t.lessV(x, start, p)) r = p; else l = p + 1; } while (l < r);
+        if (l !== start) {
+          t.lift(start);
+          for (let p = start; p > l; p--) t.mv(p, p - 1);
+          t.put(l, x, RUN);
+        } else t.paint(start, start + 1, RUN);
+        show([[lo, start + 1, `Run ${start + 1 - lo}`]]);
+      }
+    };
+    // Leftmost insertion point of cell `key` in the sorted cells a[0..len), searching from hint.
+    const gallopLeft = (key, a, len, hint) => {
+      let last = 0, ofs = 1;
+      if (t.less(a + hint, key)) {
+        const max = len - hint;
+        while (ofs < max && t.less(a + hint + ofs, key)) { last = ofs; ofs = 2 * ofs + 1; }
+        ofs = Math.min(ofs, max);
+        last += hint; ofs += hint;
+      } else {
+        const max = hint + 1;
+        while (ofs < max && !t.less(a + hint - ofs, key)) { last = ofs; ofs = 2 * ofs + 1; }
+        ofs = Math.min(ofs, max);
+        [last, ofs] = [hint - ofs, hint - last];
+      }
+      last++;
+      while (last < ofs) { const m = last + ((ofs - last) >> 1); if (t.less(a + m, key)) last = m + 1; else ofs = m; }
+      return ofs;
+    };
+    // Rightmost insertion point.
+    const gallopRight = (key, a, len, hint) => {
+      let last = 0, ofs = 1;
+      if (t.less(key, a + hint)) {
+        const max = hint + 1;
+        while (ofs < max && t.less(key, a + hint - ofs)) { last = ofs; ofs = 2 * ofs + 1; }
+        ofs = Math.min(ofs, max);
+        [last, ofs] = [hint - ofs, hint - last];
+      } else {
+        const max = len - hint;
+        while (ofs < max && !t.less(key, a + hint + ofs)) { last = ofs; ofs = 2 * ofs + 1; }
+        ofs = Math.min(ofs, max);
+        last += hint; ofs += hint;
+      }
+      last++;
+      while (last < ofs) { const m = last + ((ofs - last) >> 1); if (t.less(key, a + m)) ofs = m; else last = m + 1; }
+      return ofs;
+    };
+    const saying = {
+      pairs: ["Merge", "Merging two runs, one comparison per value"],
+      gallop: ["Merge", "Galloping: one side keeps winning, so search ahead and copy in bulk", true],
+    };
+
+    const mergeLo = (a, na, b, nb) => {
+      for (let i = 0; i < na; i++) t.mv(S + i, a + i);
+      let dest = a, x = S;
+      const put = (src) => t.mv(dest++, src, DONE);
+      const tail = () => { while (nb > 0) { put(b++); nb--; } put(x); };       // the last left value goes at the end
+      const rest = () => { while (na > 0) { put(x++); na--; } };
+      put(b++);
+      if (--nb === 0) return rest();
+      if (na === 1) return tail();
+      for (;;) {
+        let ac = 0, bc = 0;
+        t.say(...saying.pairs);
+        do {
+          if (t.less(b, x)) { put(b++); bc++; ac = 0; if (--nb === 0) return rest(); }
+          else { put(x++); ac++; bc = 0; if (--na === 1) return tail(); }
+        } while (ac < minGallop && bc < minGallop);
+        minGallop++;
+        t.say(...saying.gallop);
+        do {
+          if (minGallop > 1) minGallop--;
+          ac = gallopRight(b, x, na, 0);
+          for (let i = 0; i < ac; i++) put(x++);
+          na -= ac;
+          if (ac && na === 1) return tail();
+          if (na === 0) return;
+          put(b++);
+          if (--nb === 0) return rest();
+          bc = gallopLeft(x, b, nb, 0);
+          for (let i = 0; i < bc; i++) put(b++);
+          nb -= bc;
+          if (nb === 0) return rest();
+          put(x++);
+          if (--na === 1) return tail();
+        } while (ac >= MIN_GALLOP || bc >= MIN_GALLOP);
+        minGallop++;
+      }
+    };
+    const mergeHi = (a, na, b, nb) => {
+      for (let i = 0; i < nb; i++) t.mv(S + i, b + i);
+      let dest = b + nb - 1, x = a + na - 1, y = S + nb - 1;
+      const put = (src) => t.mv(dest--, src, DONE);
+      const tail = () => { while (na > 0) { put(x--); na--; } put(y); };
+      const rest = () => { while (nb > 0) { put(y--); nb--; } };
+      put(x--);
+      if (--na === 0) return rest();
+      if (nb === 1) return tail();
+      for (;;) {
+        let ac = 0, bc = 0;
+        t.say(...saying.pairs);
+        do {
+          if (t.less(y, x)) { put(x--); ac++; bc = 0; if (--na === 0) return rest(); }
+          else { put(y--); bc++; ac = 0; if (--nb === 1) return tail(); }
+        } while (ac < minGallop && bc < minGallop);
+        minGallop++;
+        t.say(...saying.gallop);
+        do {
+          if (minGallop > 1) minGallop--;
+          ac = na - gallopRight(y, a, na, na - 1);
+          for (let i = 0; i < ac; i++) put(x--);
+          na -= ac;
+          if (na === 0) return rest();
+          put(y--);
+          if (--nb === 1) return tail();
+          bc = nb - gallopLeft(x, S, nb, nb - 1);
+          for (let i = 0; i < bc; i++) put(y--);
+          nb -= bc;
+          if (bc && nb === 1) return tail();
+          if (nb === 0) return;
+          put(x--);
+          if (--na === 0) return rest();
+        } while (ac >= MIN_GALLOP || bc >= MIN_GALLOP);
+        minGallop++;
+      }
+    };
+    const mergeAt = (i) => {
+      let { base: a, len: na } = runs[i], { base: b, len: nb } = runs[i + 1];
+      const lo = a, hi = b + nb;
+      runs[i].len = na + nb;
+      runs.splice(i + 1, 1);
+      t.say("Merge", "Searching for the parts of both runs that are already in place");
+      const k = gallopRight(b, a, na, 0);
+      a += k; na -= k;
+      t.paint(lo, a, DONE);
+      if (na > 0) {
+        const nb2 = gallopLeft(a + na - 1, b, nb, nb - 1);
+        t.paint(b + nb2, b + nb, DONE);
+        nb = nb2;
+        if (nb > 0) { if (na <= nb) mergeLo(a, na, b, nb); else mergeHi(a, na, b, nb); }
+      }
+      t.clearScratch();
+      t.paint(lo, hi, DONE);
+      show();
+    };
+    const collapse = () => {
+      while (runs.length > 1) {
+        let i = runs.length - 2;
+        const L = (x) => runs[x].len;
+        if ((i > 0 && L(i - 1) <= L(i) + L(i + 1)) || (i > 1 && L(i - 2) <= L(i - 1) + L(i))) {
+          if (L(i - 1) < L(i + 1)) i--;
+          mergeAt(i);
+        } else if (L(i) <= L(i + 1)) mergeAt(i);
+        else break;
+      }
+    };
+
+    let minRun = n, odd = 0;
+    while (minRun >= 64) { odd |= minRun & 1; minRun >>= 1; }
+    minRun += odd;
+    for (let lo = 0; lo < n;) {
+      let len = countRun(lo, n);
+      if (len < minRun) {
+        const force = Math.min(minRun, n - lo);
+        if (force > len) {
+          t.say("Insertion", `A run of ${len} is under ${minRun}: binary insertion pads it to ${force}`, true);
+          binaryInsertion(lo, lo + force, lo + len);
+        }
+        len = force;
+      }
+      runs.push({ base: lo, len });
+      show();
+      collapse();
+      lo += len;
+    }
+    while (runs.length > 1) {
+      let i = runs.length - 2;
+      if (i > 0 && runs[i - 1].len < runs[i + 1].len) i--;
+      mergeAt(i);
+    }
+    t.finish();
+  }
+
+  /* ---- inputs --------------------------------------------------------------------- */
+  const rngFrom = (seed) => () => {          // mulberry32, returns [0, 1)
+    seed = (seed + 0x6D2B79F5) | 0;
+    let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+  const ascending = (n) => Array.from({ length: n }, (_, i) => i + 1);
+  const pickDistinct = (rand, n, k) => {
+    const s = new Set();
+    while (s.size < k) s.add(Math.floor(rand() * n));
+    return [...s];
+  };
+  const shuffled = (n, rand) => {
+    const v = ascending(n);
+    for (let i = n - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [v[i], v[j]] = [v[j], v[i]]; }
+    return v;
+  };
+
+  // Each preset returns { v, note }; the values are 1..n so that they double as bar heights.
+  const PRESETS = {
+    overwrites: { name: "1% overwrites", make(n, rand) {
+      const v = ascending(n), k = Math.max(2, Math.round(n / 100));
+      for (const i of pickDistinct(rand, n, k)) v[i] = 1 + Math.floor(rand() * n);
+      return { v, note: `${n} sorted values, ${k} of them overwritten at random.` };
+    } },
+    spikes: { name: "Clustered spikes", make(n, rand) {
+      const v = ascending(n), k = Math.max(2, Math.round(n / 48)), zone = Math.floor((n * 0.75) / k);
+      let total = 0;
+      for (let c = 0; c < k; c++) {
+        const width = 2 + Math.floor(rand() * 3), at = Math.floor(n * 0.08) + c * zone + Math.floor(rand() * (zone - width - 8));
+        for (let i = 0; i < width; i++) v[at + i] = Math.min(n, Math.ceil(n * (0.78 + 0.22 * rand())));
+        total += width;
+      }
+      return { v, note: `${n} sorted values, except for ${total} spikes in ${k} tight clusters.` };
+    } },
+    swaps: { name: "1% swaps", make(n, rand) {
+      const v = ascending(n), k = Math.max(1, Math.round(n / 100));
+      for (let c = 0; c < k; c++) { const [i, j] = pickDistinct(rand, n, 2); [v[i], v[j]] = [v[j], v[i]]; }
+      return { v, note: `${n} sorted values with ${k} random ${k === 1 ? "pair" : "pairs"} swapped.` };
+    } },
+    pipe: { name: "Pipe organ", make(n) {
+      const h = n >> 1;
+      return { v: Array.from({ length: n }, (_, i) => Math.min(n, i < h ? 2 * i + 1 : 2 * (n - i))), note: `${n} values that rise for the first half and fall for the second.` };
+    } },
+    saw: { name: "Sawtooth (ascending)", make(n) {
+      const teeth = Math.max(2, Math.min(4, Math.floor(n / 32))), w = Math.ceil(n / teeth);
+      return { v: Array.from({ length: n }, (_, i) => Math.min(n, (i % w) * teeth + Math.floor(i / w) + 1)), note: `${teeth} rising ramps of ${w} values, back to back.` };
+    } },
+    tail: { name: "95% sorted + tail", make(n, rand) {
+      const v = ascending(n), k = Math.max(1, Math.floor(n / 20));
+      for (let i = n - k; i < n; i++) v[i] = 1 + Math.floor(rand() * n);
+      return { v, note: `${n - k} sorted values, then ${k} random ones at the end.` };
+    } },
+    random: { name: "Random", make: (n, rand) => ({ v: shuffled(n, rand), note: `${n} shuffled values. There is no order to exploit.` }) },
+    few: { name: "Few unique (8)", make(n, rand) {
+      return { v: Array.from({ length: n }, () => Math.round(((1 + Math.floor(rand() * 8)) * n) / 8)), note: `${n} random values, but only 8 different ones.` };
+    } },
+  };
+
+  const ALGOS = { laminar: laminarSort, pdq: pdqsort, tim: timsort };
+  const run = (algo, input, options) => { const t = new Tape(input); ALGOS[algo](t, options); return t; };
+
+  return { run, Tape, Replay, schedule, TICK, PRESETS, rngFrom, NETWORKS, ALGOS,
+    STATE: { RAW, RUN, SPIKE, POCKET, ACTIVE, DONE, HOLE, EMPTY }, KIND: { CMP, PUT, SWAP, PAINT, SAY, MARK } };
+})();
+</script>
+<script>
+/* =====================================================================================
+   PAGE: draws the logs. Nothing below this line sorts anything.
+   ===================================================================================== */
+(() => {
+  "use strict";
+  const { run, Replay, schedule, TICK, PRESETS, rngFrom, STATE, KIND } = Core;
+  const $ = (id) => document.getElementById(id);
+  const icon = (d) => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+  const SIZES = [64, 96, 128, 192];
+  const ALGOS = [
+    { key: "laminar", name: "Laminar Sort v2", short: "Laminar", scratch: "Scratch" },
+    { key: "pdq", name: "pdqsort", short: "pdqsort", scratch: "No scratch: pdqsort works in place" },
+    { key: "tim", name: "Timsort", short: "Timsort", scratch: "Scratch" },
+  ];
+  const STATE_NAMES = { [STATE.RAW]: "unsorted", [STATE.RUN]: "in a run", [STATE.SPIKE]: "ejected spike", [STATE.POCKET]: "outlier pocket",
+    [STATE.ACTIVE]: "below the pivot", [STATE.DONE]: "merged or sorted", [STATE.HOLE]: "slot waiting to be filled" };
+
+  /* ---- build the page ---- */
+  for (const [key, p] of Object.entries(PRESETS))
+    $("patterns").insertAdjacentHTML("beforeend", `<label><input type="radio" name="pattern" value="${key}"><span>${p.name}</span></label>`);
+  for (const n of SIZES)
+    $("sizes").insertAdjacentHTML("beforeend", `<label><input type="radio" name="size" value="${n}"><span>${n}</span></label>`);
+
+  const panels = ALGOS.map((algo) => {
+    const el = document.createElement("article");
+    el.className = "panel";
+    el.innerHTML = `<header><h2>${algo.name}</h2><span class="phase"></span></header>
+      <div class="plot"><canvas role="img" aria-label="${algo.name}: bars show the values in the array"></canvas></div>
+      <p class="status"></p>
+      <dl class="nums"><div><dt>Comparisons</dt><dd class="cmps">0</dd></div><div><dt>Moves</dt><dd class="moves">0</dd></div><div class="ratio"></div></dl>`;
+    $("panels").append(el);
+    const q = (s) => el.querySelector(s);
+    const canvas = q("canvas");
+    return { ...algo, el, plot: q(".plot"), canvas, ctx: canvas.getContext("2d"), phaseEl: q(".phase"), statusEl: q(".status"), cmpsEl: q(".cmps"),
+      movesEl: q(".moves"), ratioEl: q(".ratio"), holdUntil: 0, pending: null, glow: null, last: [], geom: null };
+  });
+  const bars = [];
+  for (const [title, field] of [["Comparisons", "cmps"], ["Moves", "moves"]]) {
+    const s = document.createElement("section");
+    s.innerHTML = `<h3>${title}</h3>` + ALGOS.map((a, i) => `<div class="bar${i ? "" : " me"}"><span>${a.short}</span><div><i></i><b>0</b></div></div>`).join("");
+    $("totals").append(s);
+    s.querySelectorAll(".bar").forEach((row, i) => bars.push({ field, i, fill: row.querySelector("i"), num: row.querySelector("b") }));
+  }
+
+  /* ---- state ---- */
+  let pattern = "overwrites", n = 96, seed = 3749, input = [], note = "";
+  let clock = 0, end = 1, playing = false, lastFrame = 0, drawQueued = false;
+  let colors = {};
+  const maxima = { cmps: 1, moves: 1 };
+
+  const readHash = () => {
+    const m = /^#([a-z]+)-(\d+)-(\d+)$/.exec(location.hash);
+    if (!m || !PRESETS[m[1]] || !SIZES.includes(+m[2])) return false;
+    pattern = m[1]; n = +m[2]; seed = +m[3] >>> 0;
+    return true;
+  };
+  const newSeed = () => 1 + Math.floor(Math.random() * 99999);
+
+  function load({ autoplay = true, remember = true } = {}) {
+    const made = PRESETS[pattern].make(n, rngFrom(seed * 7919 + n));
+    input = made.v; note = made.note;
+    document.querySelector(`input[name="pattern"][value="${pattern}"]`).checked = true;
+    document.querySelector(`input[name="size"][value="${n}"]`).checked = true;
+    const fixed = PRESETS[pattern].make.length < 2;      // the pattern has no random part
+    $("shuffle").disabled = fixed;
+    $("shuffle").title = fixed ? "This pattern is the same every time" : "New data of the same kind (N)";
+    if (remember) try { history.replaceState(null, "", `#${pattern}-${n}-${seed}`); } catch {}
+    for (const p of panels) p.tape = run(p.key, input);
+    maxima.cmps = Math.max(...panels.map((p) => p.tape.cmps));
+    maxima.moves = Math.max(...panels.map((p) => p.tape.moves), 1);
+    plan();
+    clock = 0;
+    rewind();
+    setPlaying(autoplay && !calm.matches);
+  }
+
+  // Lay all three logs out on the shared clock.
+  function plan() {
+    const cost = +$("moveCost").value;
+    for (const p of panels) {
+      p.plan = schedule(p.tape, cost);
+      p.replay = new Replay(p.tape, input, p.plan);
+      p.glow = new Float64Array(2 * n).fill(-1e9);
+      p.last = [];
+    }
+    end = Math.max(...panels.map((p) => p.plan.end));
+    $("scrub").max = end;
+    drawFlags();
+  }
+  function rewind() {
+    for (const p of panels) { p.replay.reset(); p.glow.fill(-1e9); p.last = []; p.holdUntil = 0; p.pending = null; p.finished = false; }
+    moveTo(clock, true);
+  }
+
+  /* ---- the clock ---- */
+  function moveTo(t, jump = false) {
+    const now = performance.now(), back = t < clock;
+    clock = Math.min(end, Math.max(0, t));
+    let note = null, chord = false;
+    for (const p of panels) {
+      let at = -1, touched = [];
+      const wasDone = p.replay.done && !back;
+      const times = p.plan.at;
+      p.replay.seek(clock, (e) => {
+        if (e.k <= KIND.SWAP) {
+          const when = times[p.replay.k - 1];
+          if (when !== at) { at = when; touched = []; }
+          touched.push(e);
+          if (!jump && e.k === KIND.CMP) { if (e.a >= 0) p.glow[e.a] = now; if (e.b >= 0) p.glow[e.b] = now; }
+          if (e.b >= 0) note = [p, e.b];
+        } else if (e.k === KIND.SAY && e.big) p.pending = e;
+      });
+      if (touched.length || back) p.last = touched;
+      if (back || jump) p.pending = null;
+      if (p.replay.done && !wasDone && !jump) chord = true;
+    }
+    if (!jump && note) blip(note[0].replay.m[note[1]] / n, now);
+    if (chord) chime();
+    paint(now, jump);
+  }
+  function setPlaying(on) {
+    if (on && clock >= end) { clock = 0; rewind(); }
+    playing = on;
+    $("play").innerHTML = on ? icon("M8 5v14M16 5v14") + "Pause" : icon("M7 4.500v15l12-7.500z") + (clock >= end ? "Replay" : "Play");
+    if (on) { lastFrame = performance.now(); requestAnimationFrame(frame); }
+    paint(performance.now(), !on);
+  }
+  // At 1x the clock runs 0.7 n comparisons per second, so every size takes a similar time to watch.
+  const rate = () => 0.7 * n * TICK * 2 ** +$("speed").value;
+  function frame(now) {
+    if (!playing) return;
+    const dt = Math.min(64, now - lastFrame);
+    lastFrame = now;
+    moveTo(clock + (dt / 1000) * rate());
+    if (clock >= end) setPlaying(false); else requestAnimationFrame(frame);
+  }
+  // One step is Laminar's next operation, or the next of anyone still sorting once it is done.
+  function step(dir) {
+    setPlaying(false);
+    const seen = (p) => {
+      const at = p.plan.at;
+      if (dir > 0) { const x = at.find((t) => t > clock); return x === undefined ? Infinity : x; }
+      const x = at.findLast((t) => t < clock);
+      return x === undefined ? -Infinity : x;
+    };
+    const mine = seen(panels[0]), others = panels.slice(1).map(seen);
+    const t = dir > 0 ? (mine !== Infinity ? mine : Math.min(...others)) : clock > panels[0].plan.end ? Math.max(mine, ...others) : mine;
+    if (Number.isFinite(t)) moveTo(t); else if (dir < 0) moveTo(0);
+    if (clock >= end) setPlaying(false);
+  }
+
+  /* ---- drawing ---- */
+  const fmt = (x) => x.toLocaleString("en-US");
+  const times = (x) => (x >= 9.95 ? x.toFixed(0) : x.toFixed(1)) + "×";
+  function verdict() {
+    const done = panels.filter((p) => p.replay.done), me = panels[0], [, pdq, tim] = panels;
+    if (!done.length) return note;
+    if (done.length < panels.length) {
+      const first = done.reduce((a, b) => (b.plan.end < a.plan.end ? b : a)), rest = panels.filter((p) => !p.replay.done).map((p) => p.short);
+      const others = done.filter((p) => p !== first).map((p) => p.short);
+      return `${first.short} finished first, after ${fmt(first.tape.cmps)} comparisons. ` +
+        (others.length ? `${others[0]} is done too; ${rest[0]} is still sorting.` : `${rest.join(" and ")} are still sorting.`);
+    }
+    return `pdqsort needed ${times(pdq.tape.cmps / me.tape.cmps)} as many comparisons as Laminar Sort, and Timsort ${times(tim.tape.cmps / me.tape.cmps)}.`;
+  }
+  const setText = (el, s) => { if (el.textContent !== s) el.textContent = s; };
+
+  function paint(now, instant) {
+    const me = panels[0].replay;
+    for (const p of panels) {
+      const r = p.replay;
+      setText(p.cmpsEl, fmt(r.cmps));
+      setText(p.movesEl, fmt(r.moves));
+      // Captions: while playing, an important one stays up long enough to read.
+      if (instant || !playing || r.done || now >= p.holdUntil) {
+        const e = playing && !instant && !r.done && p.pending ? p.pending : r;
+        if (p.statusEl.textContent !== e.text) {
+          p.statusEl.textContent = e.text;
+          p.holdUntil = now + (e.big ? 1100 : 450);
+        }
+        setText(p.phaseEl, r.done ? "Sorted" : e.phase);
+        p.phaseEl.toggleAttribute("data-done", r.done);
+        p.pending = null;
+      }
+      if (p !== panels[0]) {
+        const x = me.cmps ? r.cmps / me.cmps : 0;
+        const html = x ? `<b>${times(x)}</b>Laminar’s<span class="long"> comparisons</span>` : "";
+        if (p.ratioEl.innerHTML !== html) p.ratioEl.innerHTML = html;
+      } else {
+        const best = r.done && panels.every((q) => q === p || q.tape.cmps >= p.tape.cmps);
+        const html = best ? "<b>Fewest</b><span class=\"long\">comparisons</span>" : "";
+        if (p.ratioEl.innerHTML !== html) p.ratioEl.innerHTML = html;
+      }
+      draw(p, now);
+    }
+    for (const b of bars) {
+      const v = panels[b.i].replay[b.field];
+      b.fill.style.width = `calc((100% - 3.2em) * ${v / maxima[b.field]})`;
+      setText(b.num, fmt(v));
+    }
+    setText($("verdict"), verdict());
+    $("scrub").value = clock;
+    $("scrub").style.setProperty("--fill", `${(100 * clock) / end}%`);
+    $("scrub").setAttribute("aria-valuetext", `Laminar ${me.cmps} comparisons, pdqsort ${panels[1].replay.cmps}, Timsort ${panels[2].replay.cmps}`);
+  }
+  const redraw = () => { if (!drawQueued && panels[0].replay) { drawQueued = true; requestAnimationFrame((t) => { drawQueued = false; for (const p of panels) draw(p, t); }); } };
+
+  function readColors() {
+    const s = getComputedStyle(document.documentElement), v = (k) => s.getPropertyValue(k).trim();
+    colors = { ink: v("--ink"), ink2: v("--ink-2"), ink3: v("--ink-3"), line: v("--line"), strong: v("--line-strong"), active: v("--active"),
+      fill: { [STATE.RAW]: v("--raw"), [STATE.RUN]: v("--run"), [STATE.SPIKE]: v("--spike"), [STATE.POCKET]: v("--pocket"),
+        [STATE.ACTIVE]: v("--active"), [STATE.DONE]: v("--done"), [STATE.HOLE]: v("--raw") } };
+  }
+
+  // Put each canvas exactly on the device pixel grid; columns are often a fraction of a pixel off it.
+  function fit() {
+    const dpr = window.devicePixelRatio || 1;
+    for (const { plot, canvas } of panels) {
+      const r = plot.getBoundingClientRect(), left = r.left + scrollX, top = r.top + scrollY;
+      const dx = Math.ceil(left * dpr - 0.01) / dpr - left, dy = Math.ceil(top * dpr - 0.01) / dpr - top;
+      const w = Math.floor((r.width - dx) * dpr + 0.01), h = Math.floor((r.height - dy) * dpr + 0.01);
+      if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+      Object.assign(canvas.style, { left: `${dx}px`, top: `${dy}px`, width: `${w / dpr}px`, height: `${h / dpr}px` });
+    }
+  }
+
+  function draw(p, now) {
+    const { canvas, ctx, replay: r } = p, dpr = window.devicePixelRatio || 1;
+    if (!canvas.width) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Whole device pixels keep thin bars all the same width. Wide bars, or too much waste: use the full width.
+    const full = canvas.width, whole = Math.floor(full / n), even = whole < 6 && whole * n >= 0.86 * full;
+    const pitch = even ? whole : full / n, x0 = even ? Math.floor((full - whole * n) / 2) : 0;
+    const gap = pitch >= 3 * dpr ? Math.round(dpr) : pitch >= 3 ? 1 : 0;
+    const X = (i) => Math.round(x0 + i * pitch), bw = (i) => Math.max(1, X(i + 1) - X(i) - gap);
+    const small = canvas.height < 240 * dpr, laneH = (small ? 21 : 46) * dpr, marksH = (small ? 26 : 32) * dpr;
+    const base = Math.round(canvas.height - laneH - marksH - (small ? 2 : 10) * dpr), top = 2 * dpr, laneBase = Math.round(canvas.height - 1 * dpr);
+    p.geom = { x0: x0 / dpr, pitch: pitch / dpr, base: base / dpr, laneTop: (canvas.height - laneH) / dpr };
+
+    const lit = new Map();        // cells to light up: 1 while paused, fading while playing
+    if (!playing && !r.done) for (const e of p.last) { if (e.k === KIND.CMP) { lit.set(e.a, 1); lit.set(e.b, 1); } }
+    const bar = (cell, slot, floor, height) => {
+      const s = r.st[cell];
+      if (s === STATE.EMPTY) return;
+      const x = X(slot), w = bw(slot), h = Math.max(dpr, Math.round((r.m[cell] / n) * height)), rad = Math.min(w / 2, 2.5 * dpr);
+      const shape = (color, alpha) => {
+        ctx.globalAlpha = alpha; ctx.fillStyle = color;
+        ctx.beginPath();
+        if (rad >= 1) ctx.roundRect(x, floor - h, w, h, [rad, rad, 0, 0]); else ctx.rect(x, floor - h, w, h);
+        ctx.fill();
+      };
+      shape(colors.fill[s], s === STATE.HOLE ? 0.28 : 1);
+      const g = playing ? Math.max(0, 1 - (now - p.glow[cell]) / 170) : lit.get(cell) || 0;
+      if (g > 0 && !(playing && r.done)) shape(colors.active, g);
+      ctx.globalAlpha = 1;
+    };
+    for (let i = 0; i < n; i++) bar(i, i, base, base - top);
+    ctx.fillStyle = colors.line;
+    ctx.fillRect(X(0), base, X(n) - X(0) - gap, Math.max(1, Math.round(dpr)));
+
+    // Carets under the cells of the current step, when there is one step to look at.
+    if (!playing && !r.done) {
+      const cells = new Set();
+      for (const e of p.last) { cells.add(e.a); cells.add(e.b); }
+      ctx.fillStyle = colors.ink;
+      if (cells.size <= 8) for (const c of cells) if (c >= 0 && c < n) {
+        const x = X(c) + bw(c) / 2, y = base + 1.5 * dpr;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - 3.5 * dpr, y + 5 * dpr); ctx.lineTo(x + 3.5 * dpr, y + 5 * dpr); ctx.fill();
+      }
+    }
+
+    // Labelled brackets.
+    const font = (px) => (ctx.font = `500 ${px * dpr}px system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`);
+    font(small ? 11 : 12);
+    ctx.textBaseline = "top"; ctx.textAlign = "left";
+    const y = base + (small ? 9.5 : 10.5) * dpr;
+    const items = r.marks.map(([lo, hi, text]) => ({ a: X(lo), b: X(hi) - gap, text, w: ctx.measureText(text).width }));
+    let left = 0;
+    for (const m of items) { m.x = Math.max(left, Math.min((m.a + m.b - m.w) / 2, full - m.w)); left = m.x + m.w + 8 * dpr; }
+    let right = full;
+    for (const m of items.slice().reverse()) { m.x = Math.min(m.x, right - m.w); right = m.x - 8 * dpr; }
+    const fits = items.every((m) => m.x >= 0);
+    const lw = Math.max(1, Math.round(dpr));
+    for (const m of items) {
+      ctx.fillStyle = colors.strong;
+      ctx.fillRect(m.a, y, m.b - m.a, lw);
+      ctx.fillRect(m.a, y - 3 * dpr, lw, 3 * dpr);
+      ctx.fillRect(m.b - lw, y - 3 * dpr, lw, 3 * dpr);
+      if (fits || m.w < m.b - m.a) {
+        ctx.fillStyle = colors.ink2;
+        ctx.fillText(m.text, fits ? m.x : (m.a + m.b - m.w) / 2, y + 4 * dpr);
+      }
+    }
+
+    // Scratch, drawn at the same scale across and compressed in height.
+    ctx.fillStyle = colors.line;
+    ctx.fillRect(X(0), laneBase, X(n) - X(0) - gap, Math.max(1, Math.round(dpr)));
+    let used = false;
+    for (let i = 0; i < n; i++) if (r.st[n + i] !== STATE.EMPTY) { used = true; bar(n + i, i, laneBase, laneH - 6 * dpr); }
+    ctx.fillStyle = colors.ink3;
+    if (!used) { ctx.textBaseline = "bottom"; ctx.fillText(p.scratch, X(0), laneBase - 3 * dpr); }
+    else { const w = ctx.measureText("Scratch").width; ctx.textBaseline = "bottom"; if (r.st.slice(n + Math.ceil(n * (1 - (w + 12 * dpr) / full))).every((s) => s === STATE.EMPTY)) ctx.fillText("Scratch", X(n) - gap - w, laneBase - 3 * dpr); }
+  }
+
+  // Finish times on the timeline.
+  function drawFlags() {
+    const box = $("time");
+    box.querySelectorAll(".flag, .tick").forEach((e) => e.remove());
+    const W = box.clientWidth, thumb = 16;
+    const at = (t) => thumb / 2 + (W - thumb) * (t / end);
+    const flags = panels.map((p) => ({ x: at(p.plan.end), text: p.short })).sort((a, b) => a.x - b.x);
+    for (const f of flags) {
+      const tick = document.createElement("div"); tick.className = "tick"; tick.style.left = `${f.x}px`;
+      f.el = document.createElement("div"); f.el.className = "flag"; f.el.textContent = f.text;
+      box.append(tick, f.el);
+      f.w = f.el.offsetWidth;
+    }
+    let right = W;
+    for (const f of flags.slice().reverse()) { f.left = Math.min(f.x - f.w / 2, right - f.w); right = f.left - 8; }
+    let left = 0;
+    for (const f of flags) { f.left = Math.max(f.left, left); left = f.left + f.w + 8; f.el.style.left = `${f.left}px`; }
+  }
+
+  /* ---- sound ---- */
+  let audio = null, soundOn = false, lastBlip = 0;
+  const SCALE = [0, 2, 4, 7, 9];
+  function tone(freq, when, length, level) {
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.type = "sine"; o.frequency.value = freq;
+    g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(level, when + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, when + length);
+    o.connect(g).connect(audio.destination); o.start(when); o.stop(when + length + 0.02);
+  }
+  const pitch = (x) => { const k = Math.round(x * 14); return 220 * 2 ** ((SCALE[k % 5] + 12 * Math.floor(k / 5)) / 12); };
+  function blip(x, now) {
+    if (!soundOn || now - lastBlip < 70) return;
+    lastBlip = now;
+    tone(pitch(x), audio.currentTime, 0.12, 0.05);
+  }
+  function chime() { if (soundOn) [0, 4, 7].forEach((s, i) => tone(523.25 * 2 ** (s / 12), audio.currentTime + i * 0.07, 0.5, 0.06)); }
+  function paintSound() {
+    $("sound").setAttribute("aria-pressed", soundOn);
+    $("sound").title = soundOn ? "Sound is on" : "Sound is off";
+    $("sound").innerHTML = icon(soundOn ? "M4 9v6h4l5 4V5L8 9zM16.500 9a4 4 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11" : "M4 9v6h4l5 4V5L8 9zM17 9.500l5 5M22 9.500l-5 5");
+  }
+
+  /* ---- theme ---- */
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const isDark = () => (document.documentElement.dataset.theme || (dark.matches ? "dark" : "light")) === "dark";
+  function paintTheme() {
+    $("theme").innerHTML = icon(isDark() ? "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2v2M12 20v2M4.900 4.900l1.400 1.400M17.700 17.700l1.400 1.400M2 12h2M20 12h2M4.900 19.100l1.400-1.400M17.700 6.300l1.400-1.400" : "M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z");
+    $("theme").setAttribute("aria-label", isDark() ? "Switch to light theme" : "Switch to dark theme");
+    $("theme").title = $("theme").getAttribute("aria-label");
+    readColors();
+    redraw();
+  }
+
+  /* ---- events ---- */
+  $("play").onclick = () => setPlaying(!playing);
+  $("step").onclick = () => step(1);
+  const restart = () => { clock = 0; rewind(); setPlaying(false); };
+  $("restart").onclick = restart;
+  const reshuffle = () => { if (!$("shuffle").disabled) { seed = newSeed(); load(); } };
+  $("shuffle").onclick = reshuffle;
+  $("patterns").onchange = (e) => { pattern = e.target.value; e.target.parentNode.scrollIntoView({ block: "nearest", inline: "center" }); load(); };
+  $("sizes").onchange = (e) => { n = +e.target.value; load(); };
+  $("scrub").oninput = (e) => { const t = +e.target.value; setPlaying(false); moveTo(t, true); setPlaying(false); };
+  $("speed").oninput = () => { const x = 2 ** +$("speed").value; $("speedOut").textContent = `${x < 1 ? x.toFixed(2) : x.toFixed(1).replace(".0", "")}×`; };
+  $("moveCost").onchange = () => { const f = clock / end, was = playing; plan(); clock = 0; rewind(); moveTo(Math.round(f * end), true); setPlaying(was); };
+  $("sound").onclick = () => {
+    soundOn = !soundOn;
+    if (soundOn) { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); chime(); }
+    paintSound();
+  };
+  $("theme").onclick = () => {
+    const next = isDark() ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem("laminar-theme", next); } catch {}
+    paintTheme();
+  };
+  dark.addEventListener("change", paintTheme);
+  addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest("select, input")) return;
+    const k = e.key;
+    if (k === " " && !e.target.closest("button, a")) { e.preventDefault(); setPlaying(!playing); }
+    else if (k === "ArrowRight") { e.preventDefault(); step(1); }
+    else if (k === "ArrowLeft") { e.preventDefault(); step(-1); }
+    else if (k === "r" || k === "R") restart();
+    else if (k === "n" || k === "N") reshuffle();
+  });
+  addEventListener("hashchange", () => { if (readHash()) load({ remember: false }); });
+  new ResizeObserver(() => { fit(); drawFlags(); redraw(); }).observe(document.body);
+
+  const tip = $("tip");
+  for (const p of panels) {
+    p.canvas.addEventListener("pointermove", (e) => {
+      const box = p.canvas.getBoundingClientRect(), g = p.geom;
+      const i = Math.floor((e.clientX - box.left - g.x0) / g.pitch), y = e.clientY - box.top;
+      const cell = y >= g.laneTop ? n + i : i, s = p.replay.st[cell];
+      if (i < 0 || i >= n || s === STATE.EMPTY || (y > g.base && y < g.laneTop)) { tip.hidden = true; return; }
+      tip.textContent = s === STATE.HOLE ? `${cell >= n ? "Scratch slot" : "Slot"} ${i}: waiting to be filled` : `${cell >= n ? "Scratch slot" : "Slot"} ${i}: value ${p.replay.m[cell]}, ${STATE_NAMES[s]}`;
+      tip.hidden = false;
+      tip.style.left = `${Math.max(6, Math.min(innerWidth - tip.offsetWidth - 6, e.clientX + 12))}px`;
+      tip.style.top = `${e.clientY - 38}px`;
+    });
+    p.canvas.addEventListener("pointerleave", () => { tip.hidden = true; });
+  }
+
+  /* ---- start ---- */
+  readHash();
+  paintSound();
+  fit();
+  paintTheme();
+  load({ remember: false });
+})();
+</script>
+</body>
+</html>
