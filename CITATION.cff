@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: Pestilli
     given-names: Daniele
-    email: byakugan.87@gmail.com
+    email: daniele.pestilli@gmail.com
     alias: DaniG2k
 repository-code: "https://github.com/DaniG2k/laminar-sort"
 url: "https://github.com/DaniG2k/laminar-sort"
