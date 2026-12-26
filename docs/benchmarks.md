@@ -6,6 +6,8 @@ All benchmark results below were collected using fresh inputs and exact output v
 
 ## 0. Canonical C++20 v2 vs SOTA (`Voultapher/sort-research-rs`)
 
+### `darwin/arm64` — Apple M5 Pro
+
 Measured on Apple M5 Pro (`darwin/arm64`, Apple Clang 21 `-O3 -std=c++20`, Rust `1.100.0`, Criterion 15 samples, `u64`, $n = 1{,}000{,}000$, **ns/element**, lower is better):
 
 | Pattern | **Laminar v2** | **Laminar (no-heap)** | `ipnsort` | `driftsort` (Rust std) | `glidesort` | `dmsort` | `crumsort` | `pdqsort` | libc++ `std::sort` |
@@ -27,9 +29,35 @@ Measured on Apple M5 Pro (`darwin/arm64`, Apple Clang 21 `-O3 -std=c++20`, Rust 
 - **Laminar v2** is fastest (within 1.5%) on **9 of 12 patterns**, with a **1.10 ns/element** geometric mean — **1.75×** faster than `glidesort`, **2.25×** faster than `driftsort`, **2.34×** faster than `crumsort`, **3.28×** faster than `ipnsort`, **5.05×** faster than `dmsort`, **5.54×** faster than `pdqsort`, and **6.62×** faster than libc++ `std::sort`.
 - Even **Laminar v2 (`sort_no_heap`)** (zero heap allocations) achieves a **1.80 ns/element** geometric mean, ahead of `glidesort`, `driftsort`, `crumsort`, and `ipnsort`.
 
+### `linux/amd64` — AMD Ryzen 5 PRO 6650H
+
+Measured on AMD Ryzen 5 PRO 6650H (`linux/x86_64`, Ubuntu GCC `15.3.0` `-O3 -std=c++20` / `libstdc++`, Rust `1.101.0`, Criterion 15 samples, `u64`, $n = 1{,}000{,}000$, **ns/element**, lower is better; all 272 FFI-supported functionality and safety tests pass):
+
+| Pattern | **Laminar v2** | **Laminar (no-heap)** | `ipnsort` | `driftsort` (Rust std) | `glidesort` | `dmsort` | `crumsort` | `pdqsort` | libstdc++ `std::sort` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `random` | 12.41 | 12.40 | **11.56** | 20.17 | 16.19 | 12.41 | 14.46 | 19.51 | 47.90 |
+| `random_z1` | 8.17 | 8.19 | **7.64** | 14.25 | 11.76 | 8.50 | 9.33 | 11.48 | 35.39 |
+| `random_d20` | **2.60** | **2.60** | **2.57** | 7.35 | 4.77 | 3.47 | 2.83 | 3.50 | 17.81 |
+| `random_p5` | 2.14 | 2.36 | **1.54** | 6.32 | 4.47 | 2.50 | 6.78 | 1.65 | 8.88 |
+| `random_s95` | **1.72** | 2.77 | 12.37 | 3.20 | 2.12 | 11.13 | 3.71 | 16.36 | 24.43 |
+| `random_s99` | **0.80** | 1.46 | 11.76 | 2.45 | 1.75 | 9.56 | 1.62 | 13.64 | 34.51 |
+| `random_m50` | 1.28 | 2.93 | 13.52 | 2.60 | **1.06** | 9.44 | 3.04 | 20.06 | 47.72 |
+| `ascending` | 0.24 | 0.26 | 0.26 | 0.29 | 0.29 | 1.12 | **0.20** | 0.51 | 7.04 |
+| `descending` | 0.40 | 0.39 | 0.41 | 0.42 | 0.42 | 11.80 | **0.33** | 1.11 | 4.84 |
+| `pipe_organ` | **1.39** | 3.23 | 14.17 | 5.67 | 2.64 | 22.12 | 7.64 | 20.03 | 48.51 |
+| `saw_ascending` | 4.52 | 12.72 | 12.00 | 9.61 | **3.57** | 12.41 | 14.62 | 20.77 | 24.46 |
+| `saws_long` | 4.60 | 12.73 | 11.99 | 9.76 | **3.68** | 12.53 | 14.80 | 20.85 | 24.55 |
+| **Geomean (12 patterns)** | **1.94** | 2.92 | 4.80 | 4.02 | 2.53 | 7.68 | 3.62 | 7.44 | 21.67 |
+
+- **Laminar v2** again takes #1 overall with a **1.94 ns/element** geometric mean — **1.30×** faster than `glidesort`, **1.87×** faster than `crumsort`, **2.07×** faster than `driftsort`, **2.47×** faster than `ipnsort`, **3.84×** faster than `pdqsort`, **3.96×** faster than `dmsort`, and **11.17×** faster than libstdc++ `std::sort`.
+- **Laminar v2 (`sort_no_heap`)** achieves **2.92 ns/element**, ahead of `crumsort`, `driftsort`, `ipnsort`, `pdqsort`, `dmsort`, and libstdc++ `std::sort`.
+- **Honest x86-64 trade-offs:** Under GCC 15 on Zen 3+, LLVM-compiled `ipnsort` is ~7% faster on pure `random` (`11.56` vs `12.41 ns`) and `random_z1`, and `glidesort` (with full-$n$ scratch) edges Laminar's $\le n/2$-scratch merge on `random_m50` and `saw_ascending`/`saws_long`, while Laminar wins substantially across partially sorted, outlier-corrupted, and `pipe_organ` workloads and beats `glidesort` by 1.30×–2.09× on random/few-unique patterns.
+
 ### 0.1 Outlier-tolerant scanner ablation & composability (`u64`, $n = 1{,}000{,}000$)
 
-Medians of 9 runs (Apple M5 Pro, **ns/element**, lower is better) isolating Laminar v2's lagged-pop outlier-tolerant run scanner — both inside Laminar (`Runs=false` vs `Tolerant=false` vs full v2) and composed as a standalone pure-Rust wrapper in front of stock `ipnsort`:
+Medians of 9 runs (**ns/element**, lower is better) isolating Laminar v2's lagged-pop outlier-tolerant run scanner — both inside Laminar (`Runs=false` vs `Tolerant=false` vs full v2) and composed as a standalone pure-Rust wrapper in front of stock `ipnsort`:
+
+#### Apple M5 Pro (`darwin/arm64`)
 
 | Pattern | **Laminar v2** | Strict runs only | Scanner off | Laminar no-heap | `ipnsort` | **`ipnsort` + Lam. scanner** | `dmsort` | `driftsort` (std) | `glidesort` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -44,14 +72,31 @@ Medians of 9 runs (Apple M5 Pro, **ns/element**, lower is better) isolating Lami
 | `saw_ascending` | 2.02 | **1.97** | 7.83 | 6.46 | 9.25 | 8.45 | 9.17 | 6.73 | 2.45 |
 | **Geomean (9)** | **1.15** | 2.35 | 8.12 | 2.39 | 9.48 | **2.61** | 5.00 | 5.04 | 3.77 |
 
-Key findings:
-- **Scanner ablation:** Turning on strict runs drops Laminar's 9-pattern geomean from **8.12 → 2.35 ns**; turning on lagged-pop outlier tolerance cuts it another **2.04×** to **1.15 ns** (**5.5×–13× faster** on `swaps_1pct`, `overwrites_1pct`, and `overwrites_5pct`) with no random-input penalty.
-- **vs Drop-Merge Sort (`dmsort`):** Laminar v2 beats `dmsort` on every single pattern, including `dmsort`'s home-turf outlier workloads (`swaps_1pct`: **0.95 vs 1.46 ns**, `overwrites_1pct`: **0.63 vs 1.20 ns**, `overwrites_5pct`: **1.46 vs 1.99 ns**).
-- **Composable with other sorts:** Dropping the standalone lagged-pop scanner in front of stock Rust `ipnsort` cuts `ipnsort`'s geomean from **9.48 → 2.61 ns (3.63× faster)** — outperforming `glidesort`, `driftsort`, and `dmsort` with <2% overhead on pure random.
+#### AMD Ryzen 5 PRO 6650H (`linux/amd64`)
 
-### 0.2 Multi-type & size-scaling matrix (`sort-research-rs`, Apple M5 Pro)
+| Pattern | **Laminar v2** | Strict runs only | Scanner off | Laminar no-heap | `ipnsort` | **`ipnsort` + Lam. scanner** | `dmsort` | `driftsort` (std) | `glidesort` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `random` | 12.35 | 12.45 | 12.42 | 12.43 | **11.61** | **11.63** | 12.72 | 16.65 | 16.34 |
+| `random_s95` | **1.63** | 1.67 | 12.64 | 2.75 | 12.36 | 1.82 | 11.60 | 2.83 | 2.05 |
+| `random_s99` | 0.76 | **0.71** | 12.12 | 1.34 | 11.70 | 0.96 | 8.85 | 2.26 | 1.66 |
+| `swaps_1pct` | **1.64** | 12.57 | 12.53 | 2.44 | 11.73 | 3.15 | 2.35 | 12.69 | 15.31 |
+| `overwrites_1pct` | **1.20** | 12.70 | 12.23 | 1.86 | 11.37 | 2.76 | 2.11 | 12.25 | 16.20 |
+| `overwrites_5pct` | **2.85** | 12.97 | 12.88 | 3.83 | 12.39 | 4.00 | 3.03 | 13.25 | 14.95 |
+| `random_m50` | 1.30 | 1.30 | 12.31 | 2.89 | 13.37 | 2.53 | 9.32 | 2.48 | **1.02** |
+| `pipe_organ` | 1.59 | **1.40** | 12.36 | 3.21 | 14.19 | 2.66 | 22.55 | 5.23 | 3.05 |
+| `saw_ascending` | 3.62 | 3.60 | 12.49 | 8.63 | 12.22 | 9.83 | 12.96 | 7.41 | **2.75** |
+| **Geomean (9)** | **2.05** | 3.88 | 12.44 | 3.42 | 12.30 | **3.30** | 7.22 | 6.51 | 4.94 |
+
+Key findings (replicated across both ARM64 and x86-64):
+- **Scanner ablation:** Turning on strict runs drops Laminar's 9-pattern geomean from **8.12 → 2.35 ns** (M5 Pro) and **12.44 → 3.88 ns** (Ryzen 6650H); turning on lagged-pop outlier tolerance cuts it another **2.04×** to **1.15 ns** (M5 Pro) and **1.89×** to **2.05 ns** (Ryzen 6650H) — **4.5×–13× faster** on `swaps_1pct`, `overwrites_1pct`, and `overwrites_5pct` with zero random-input penalty.
+- **vs Drop-Merge Sort (`dmsort`):** Laminar v2 beats `dmsort` on every single pattern on both architectures, including `dmsort`'s home-turf outlier workloads (M5 Pro: `0.63–1.46` vs `1.20–1.99 ns`; Ryzen 6650H: `1.20–2.85` vs `2.11–3.03 ns`).
+- **Composable with other sorts:** Dropping the standalone lagged-pop scanner in front of stock Rust `ipnsort` cuts `ipnsort`'s geomean from **9.48 → 2.61 ns (3.63× faster)** on M5 Pro and **12.30 → 3.30 ns (3.73× faster)** on Ryzen 6650H — outperforming `glidesort`, `driftsort`, and `dmsort` on both platforms with <2% overhead on pure random (`+0.2%` on x86-64).
+
+### 0.2 Multi-type & size-scaling matrix (`sort-research-rs`)
 
 8-pattern geometric means (`random`, `random_z1`, `random_d20`, `random_s95`, `ascending`, `descending`, `pipe_organ`, `saw_ascending`), **ns/element**, lower is better (`—` = type unsupported by `crumsort` FFI):
+
+#### Apple M5 Pro (`darwin/arm64`, Apple Clang 21 / `libc++`)
 
 | Type & Size | **Laminar v2** | Laminar no-heap | `ipnsort` | `driftsort` (std) | `glidesort` | `dmsort` | `crumsort` | `pdqsort` | libc++ `std::sort` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -65,7 +110,21 @@ Key findings:
 | `u64` ($n = 100{,}000$) | **0.98** | 1.32 | 2.52 | 2.00 | 1.44 | 4.64 | 1.43 | 4.70 | 5.38 |
 | `u64` ($n = 1{,}000{,}000$, 12 patterns) | **1.10** | 1.80 | 3.61 | 2.47 | 1.92 | 5.55 | 2.57 | 6.09 | 7.28 |
 
-*\*On `FFIString`, `sort-research-rs`'s C++ `FFIStringCpp::operator<` carries higher per-comparison FFI overhead than Rust's native `Ord` (all C++ sorts — Laminar `70.9 ns`, `pdqsort` `65.9 ns`, libc++ `67.1 ns` — are ~2× slower than Rust sorts on `random` `FFIString`); Laminar v2 still beats both C++ baselines by ~1.9×–2.1× on geomean and beats `ipnsort` overall.*
+#### AMD Ryzen 5 PRO 6650H (`linux/amd64`, GCC `15.3.0` / `libstdc++`)
+
+| Type & Size | **Laminar v2** | Laminar no-heap | `ipnsort` | `driftsort` (std) | `glidesort` | `dmsort` | `crumsort` | `pdqsort` | libstdc++ `std::sort` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `i32` ($n = 1{,}000{,}000$) | **1.80** | 2.20 | 3.63 | 2.86 | 2.19 | 7.86 | 2.61 | 6.31 | 19.08 |
+| `f128` (16 B, expensive cmp, $n = 100{,}000$) | **6.50** | 6.97 | 10.80 | 10.60 | 7.54 | 16.13 | — | 26.81 | 53.27 |
+| `FFIString` (heap string, generic path, $n = 100{,}000$)* | 22.65 | 23.88 | 32.12 | 22.20 | **19.69** | 46.73 | — | 47.89 | 107.58 |
+| `FFIOneKibiByte` (1 KiB struct, generic path, $n = 10{,}000$) | 100.77 | 134.50 | **82.29** | 137.75 | 121.41 | 139.99 | — | 120.23 | 232.32 |
+| `u64` ($n = 100$) | 2.72 | 2.68 | **2.11** | 2.66 | 2.58 | 4.55 | 2.56 | 2.60 | 2.42 |
+| `u64` ($n = 1{,}000$) | 1.83 | 1.82 | 2.44 | 2.31 | 2.49 | 4.56 | **1.71** | 3.07 | 4.87 |
+| `u64` ($n = 10{,}000$) | **1.69** | 1.85 | 2.81 | 2.53 | 2.17 | 5.43 | **1.68** | 4.45 | 13.81 |
+| `u64` ($n = 100{,}000$) | **1.80** | 2.17 | 3.34 | 2.66 | 2.01 | 7.11 | 2.38 | 5.80 | 19.34 |
+| `u64` ($n = 1{,}000{,}000$, 12 patterns) | **1.94** | 2.92 | 4.80 | 4.02 | 2.53 | 7.68 | 3.62 | 7.44 | 21.67 |
+
+*\*On `FFIString`, `sort-research-rs`'s C++ `FFIStringCpp::operator<` carries higher per-comparison FFI overhead than Rust's native `Ord` (all C++ sorts are slower than Rust sorts on `random` `FFIString`); Laminar v2 still beats both C++ baselines by 1.9×–4.7× on geomean and beats `ipnsort` overall on both ARM64 and x86-64.*
 
 ---
 

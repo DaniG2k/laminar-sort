@@ -4,7 +4,7 @@ An unstable, $O(n \log n)$ worst-case comparison sorting algorithm designed for 
 
 The name comes from the central idea: already-ordered stretches ("laminar runs") pass through with minimal work, while genuinely disordered regions ("turbulent gaps") are sorted by a branchless quicksort core.
 
-> **Disclosure on AI assistance:** AI models (across multiple providers) were used extensively in exploring the design space, deriving and checking the mathematical bounds in `docs/theory.md`, prototyping the implementations, writing tests, and running benchmarks. All mathematical claims for the sorting networks are independently machine-verified via exhaustive 0–1 principle scripts in `verify/`, and all benchmark figures come from paired interleaved runs on real Apple Silicon (`darwin/arm64`) and Intel Xeon (`linux/amd64`) hardware.
+> **Disclosure on AI assistance:** AI models (across multiple providers) were used extensively in exploring the design space, deriving and checking the mathematical bounds in `docs/theory.md`, prototyping the implementations, writing tests, and running benchmarks. All mathematical claims for the sorting networks are independently machine-verified via exhaustive 0–1 principle scripts in `verify/`, and all benchmark figures come from paired interleaved runs on real Apple Silicon (`darwin/arm64`), AMD Ryzen (`linux/amd64`), and Intel Xeon (`linux/amd64`) hardware.
 
 ---
 
@@ -165,6 +165,13 @@ Measured on Apple M5 Pro (`darwin/arm64`, Criterion 15 samples, `ns/element`, lo
 | `saw_ascending` | **2.45** | 7.77 | 9.10 | 8.81 | 3.23 | 9.52 | 11.54 | 16.40 | 16.43 |
 | `saws_long` | **2.70** | 7.76 | 8.97 | 8.82 | 3.34 | 9.42 | 11.63 | 16.29 | 16.26 |
 | **Geomean (12)** | **1.10** | **1.80** | 3.61 | 2.47 | 1.92 | 5.55 | 2.57 | 6.09 | 7.28 |
+
+On **`linux/amd64`** (AMD Ryzen 5 PRO 6650H, GCC `15.3.0` / `libstdc++`, Rust `1.101.0`, same 12 patterns at `u64`, $n = 10^6$, passing all 272 FFI-supported tests; full per-pattern, ablation, and multi-type/size tables in [`docs/benchmarks.md`](docs/benchmarks.md)):
+
+| Platform (`u64`, $n = 10^6$, 12-pattern geomean) | **Laminar v2** | **Laminar (no-heap)** | `ipnsort` | `driftsort` (Rust std) | `glidesort` | `dmsort` | `crumsort` | `pdqsort` | system `std::sort` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `darwin/arm64` (Apple M5 Pro, Clang 21) | **1.10** | 1.80 | 3.61 | 2.47 | 1.92 | 5.55 | 2.57 | 6.09 | 7.28 |
+| `linux/amd64` (AMD Ryzen 5 PRO 6650H, GCC 15.3) | **1.94** | 2.92 | 4.80 | 4.02 | 2.53 | 7.68 | 3.62 | 7.44 | 21.67 |
 
 ### Headline Go benchmarks (`laminar.Sort` vs `slices.Sort`)
 

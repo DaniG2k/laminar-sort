@@ -69,8 +69,13 @@ fn run_matrix<T: Ord + Clone>(
     convert: fn(Vec<i32>) -> Vec<T>,
     patterns_list: &[(&str, Vec<i32>)],
 ) {
+    let sys_std_label = if cfg!(target_os = "macos") {
+        "libc++ std::sort"
+    } else {
+        "libstdc++ std::sort"
+    };
     println!("\n### {} (n = {})", label, n);
-    println!("| Pattern | Laminar v2 | Laminar no-heap | ipnsort | driftsort (std) | glidesort | dmsort | crumsort | pdqsort | libc++ std::sort |");
+    println!("| Pattern | Laminar v2 | Laminar no-heap | ipnsort | driftsort (std) | glidesort | dmsort | crumsort | pdqsort | {} |", sys_std_label);
     println!("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|");
 
     let mut prod = [1.0f64; 9];
