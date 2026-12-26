@@ -28,6 +28,7 @@ The name comes from the central idea: already-ordered stretches ("laminar runs")
 | `docs/spec.md` | Formal algorithm specification and complete sorting network listings ($n = 2..16$). |
 | `docs/benchmarks.md` | Paired interleaved benchmark results on `linux/amd64` (Intel Xeon Platinum 8358) and `darwin/arm64` (Apple M5 Pro). |
 | `docs/assets/` | Visual walkthrough diagram and synchronized animated comparison against `pdqsort`. |
+| `docs/demo/index.html` | Self-contained interactive browser demo comparing Laminar Sort v2, `pdqsort`, and Timsort side by side. |
 | `verify/` | Independent Python scripts proving every sorting network ($n = 2..16$) via the 0–1 principle and cross-checking `docs/spec.md` (with negative controls). |
 
 ---
