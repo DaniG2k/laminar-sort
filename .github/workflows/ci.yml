@@ -24,6 +24,28 @@ jobs:
           go-version: "1.24"
       - run: make test-go
 
+  cpp:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cxx: clang++
+            cc: clang
+          - cxx: g++
+            cc: gcc
+    env:
+      CXX: ${{ matrix.cxx }}
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: $CXX --version && $CC --version
+      - run: make test-cpp
+      - run: make test-cpp-asan
+
   verify:
     runs-on: ubuntu-latest
     steps:

@@ -4,3 +4,4 @@
 *.prof
 __pycache__/
 *.pyc
+cpp/build/

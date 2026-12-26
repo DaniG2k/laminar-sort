@@ -1,12 +1,12 @@
 # Laminar sort — mathematical formulation
 
-**Status:** research deliverable of the Sorting team (Stage 1). Companion: [spec.md](spec.md) (normative algorithm), [verify_networks.py](verify_networks.py) (exhaustive kernel verification), [prototype/](prototype/) (non-normative C++20 prototype used to validate every claim marked *measured*).
+**Companions:** [spec.md](spec.md) (normative algorithm), [verify_networks.py](../verify/verify_networks.py) (exhaustive kernel verification), and [`cpp/`](../cpp/) (canonical C++20 implementation and benchmarks).
 
 Laminar sort is an unstable, comparison-based, general-purpose sort. It combines three components, each driven by one explicit cost model:
 
-1. **Kernels** — size-optimal branchless sorting networks for n ≤ 16 and a two-network + two-chain-merge hybrid for 17 ≤ n ≤ 32.
-2. **Core** — a branchless quicksort (cyclic Lomuto partition) with a provably optimal growing pivot sample, a *fat-on-demand* equal-element rule with an O(n(1 + H)) guarantee, and a budgeted heapsort fallback.
-3. **Runs** — a near-zero-overhead run scanner that tolerates outliers in place, a Powersort merge stack with lazy unsorted runs, and a cost-model rule ("melt") that decides when a run is not worth merging.
+1. **Kernels** — minimal/best-known branchless sorting networks for $n \le 16$ (proven minimal through 12, best known through 16), a two-network + two-chain-merge hybrid for $17 \le n \le 32$, and a 4-network + 3-bimerge leaf for $33 \le n \le 64$ on cheap $\le 16$-byte keys.
+2. **Core** — a branchless quicksort (2× unrolled cyclic Lomuto partition) with a provably optimal growing pivot sample, a *fat-on-demand* equal-element rule with an $O(n(1 + H))$ guarantee, and a budgeted heapsort fallback.
+3. **Runs** — a near-zero-overhead lagged-pop run scanner that tolerates clustered outliers in place, a Powersort merge stack with lazy unsorted runs, a cost-model rule ("melt"), and a $k$-chain co-rank merge using only $\min(n_l, n_r) \le \lfloor n/2 \rfloor$ scratch with two-sided galloping.
 
 The name: sorted stretches flow through untouched (laminar); only the turbulent part is quicksorted.
 
@@ -16,19 +16,19 @@ The name: sorted stretches flow through untouched (laminar); only the turbulent 
 
 | # | Statement | Kind |
 |---|---|---|
-| T2.1 | Kernel makespan on a W-wide core: max(⌈3S/W⌉, 2D) ≤ T_W ≤ ⌈3S/W⌉ + 2D | proved |
-| P2.2 | Leaf kernels are dataflow sinks ⇒ steady-state cost is µops/W ⇒ **comparator count, not depth, is the objective** | proved in the model, confirmed by measurement |
-| §2.3 | 21 networks for n = 2..16 (size-optimal and depth-optimal variants), all verified exhaustively by the 0-1 principle; 692 single-deletion mutants all rejected | machine-verified |
-| T3.1–3.2 | Exact law of the recursive pseudomedian: CDF = g∘ʰ, g(p) = 3p² − 2p³; tail P[X ≤ δ] ≤ (3δ)^(2^h)/3 | proved |
-| T3.4 | Optimal sample size k*(n) = Θ(n^0.5753) for the pseudomedian (Θ(√n) for a true median), with explicit thresholds | proved in the model |
-| T3.6–3.7 | Fat-on-demand quicksort: expected comparisons ≤ 16.1·n·H + 31.1·n + o(n) for **every** input (H = entropy of key multiplicities) | proved |
-| T3.8–3.9 | Core: ≤ 15.2·n·lg n + O(n) comparisons worst case; recursion depth ≤ ⌊lg n⌋ | proved |
-| T4.1 | Scanner overhead on random input ≤ 8.05 comparisons and ≈ 0.05 mispredictions per probe, i.e. ≤ 8.05·⌈n/ℓ⌉ = O(n^(1/3)) in total | proved |
-| T4.2 | O(n + n·lg r) time for inputs with r maximal weakly monotone runs | proved |
-| T4.4 | n + O(K·lg n) comparisons for a sorted sequence with K well-separated outliers (optimal) | proved |
-| L4.5 | Minimum exploitable run length ℓ(n) = n^(1 − 1/κ), κ = merge/partition cost ratio; melt rule | derived, measured κ |
-| T4.6 | k-chain merge by co-rank splitting: latency bound λ/k per element; 4 chains measured 3.6–3.9× faster than the classic branchless loop | proved + measured |
-| T5.1 | Whole algorithm: O(n log n) worst-case time, O(log n) stack, ≤ n/2 optional heap scratch | proved |
+| T2.1 | Kernel makespan on a W-wide core: $\max(\lceil 3S/W \rceil, 2D) \le T_W \le \lceil 3S/W \rceil + 2D$ | proved |
+| P2.2 | Leaf kernels are dataflow sinks $\Rightarrow$ steady-state cost is primarily throughput-bound (hardware heuristic; register/port pressure can matter on 16-GPR CPUs) | heuristic, confirmed on M5 Pro |
+| §2.3 | 21 networks for $n = 2..16$ (minimal through 12, best known through 16, plus 6 depth-oriented variants), all verified exhaustively by the 0-1 principle; 692 single-deletion mutants all rejected | machine-verified |
+| T3.1–3.2 | Exact law of the recursive pseudomedian (under independent uniform sampling): $\text{CDF} = g^{\circ h}$, $g(p) = 3p^2 - 2p^3$; tail $P[X \le \delta] \le (3\delta)^{2^h}/3$ | proved |
+| T3.4 | Optimal sample size $k^*(n) = \Theta(n^{0.5753})$ in the local excess-cost model, with explicit thresholds | proved in the model |
+| T3.6–3.7 | Fat-on-demand quicksort core: expected comparisons $\le 16.1\,nH + 31.1\,n + o(n)$ and expected moves $O(n(1 + H))$ under independent uniform sampling | proved |
+| T3.8–3.9 | Core worst case: $\le 6.672\,n\lg n + O(n)$ comparisons (fast path, $\Phi(s) = s\lg s$ potential); recursion depth $\le \lfloor \lg n \rfloor$ | proved |
+| T4.1 | Scanner overhead on random input $\le 8.05 \cdot (\lceil n/L_{\text{stride}} \rceil + \lg(L_{\text{stride}}/8) + 1) = O(n^{1/3})$ comparisons in expectation | proved |
+| T4.2 | With scratch, $O(n + n\lg r)$ time and comparisons for $r$ maximal weakly monotone runs | proved |
+| T4.4 | **Single-Chain Theorem (lagged-pop scanner):** at most $3K$ outliers dropped ($n + O(K\lg n)$ comparisons, $O(n + K\lg K)$ moves) whenever every prefix has $\le 1/9$ bad elements and every window $\ge 32$ is $< 1/4$ bad | proved |
+| T4.5 | Whole-sort entropy adaptivity: with two-sided galloping, $O(n(1 + \min(H, \lg r)))$ expected **comparisons** and $O(n(1 + \min\{\lg r, H + H_p\}))$ expected **time/moves** with scratch | proved |
+| T4.6 | $k$-chain merge by co-rank splitting in $\min(n_l, n_r) \le \lfloor n/2 \rfloor$ scratch: latency bound $\lambda/k$ per element | proved + measured |
+| T5.1 | Whole algorithm: $O(n \log n)$ worst-case time ($\le 14.4\,n\lg n + O(n)$ fast-path comparisons; $< 32\,n\lg n + O(n)$ general bound), $O(\log n)$ stack, $\le \lfloor n/2 \rfloor$ optional heap scratch | proved |
 
 Measured on the target machine (Apple M5 Pro, clang 21, `-O3`, u64 keys, prototype; full tables in §6): **1.8× faster than libc++ `std::sort` and 1.9× faster than pdqsort on random data at n = 10⁶ (1.7× and 1.8× at 10⁷); 5–7× faster for 8 ≤ n ≤ 32; 2.3× to 23× faster on sorted, reversed, organ-pipe, 8-tooth sawtooth, rotated and nearly-sorted inputs at n = 10⁶; fewer comparisons than both on 23 of 24 input classes at n = 10⁶.** Over the 24 input classes the geometric-mean speedup is 3.4–3.7× against `std::sort` and 2.7–3.1× against pdqsort at n = 10⁴, 10⁶ and 10⁷. At n = 10⁶ and 10⁷ it wins every class by at least 1.29×. At n = 10⁴ it loses two: a 25-tooth sawtooth (0.72× against pdqsort, 0.65× against libc++ with a lambda comparator) and two interleaved ascending sequences (0.80× against libc++ with a lambda comparator, parity with pdqsort); see §7. These are prototype numbers from a shared machine and remain to be reproduced by Stage 2.
 
@@ -146,7 +146,7 @@ A network is oblivious, so it performs **zero** data-dependent branches; by (1) 
 
 ### 2.3 Verification
 
-[verify_networks.py](verify_networks.py) evaluates each network on **all 2ⁿ binary inputs** simultaneously (wire i is a 2ⁿ-bit integer; a comparator is `(A & B, A | B)`), which by the 0-1 principle proves it sorts every input under every strict weak order. It also recomputes S and D, checks that each written layer touches every wire at most once, cross-checks with random permutations and duplicate-heavy inputs, and verifies the hybrid kernel on 48,000 random cases. Result: 21 of 21 networks verified. As a negative control, deleting any single comparator from any network (692 mutants) is always detected, which also shows that every comparator is necessary.
+[verify_networks.py](../verify/verify_networks.py) evaluates each network on **all 2ⁿ binary inputs** simultaneously (wire i is a 2ⁿ-bit integer; a comparator is `(A & B, A | B)`), which by the 0-1 principle proves it sorts every input under every strict weak order. It also recomputes S and D, checks that each written layer touches every wire at most once, cross-checks with random permutations and duplicate-heavy inputs, and verifies the hybrid kernel on 48,000 random cases. Result: 21 of 21 networks verified. As a negative control, deleting any single comparator from any network (692 mutants) is always detected, which also shows that every comparator is necessary.
 
 ### 2.4 Hybrid schedule for 17 ≤ n ≤ 32
 
@@ -290,9 +290,9 @@ With a deterministic PRNG seed the expectation statements are heuristic; the nex
 
 Every top-level call of the core on m elements receives a budget of ⌊lg m⌋ + 1. A bad partition decrements the budget passed to both children. A node that is reached with budget 0 and more than T_SMALL elements is sorted by heapsort.
 
-**Theorem 3.8 (worst case).** For every input and every strict weak order, the core performs at most 15.2·n·lg n + O(n) comparisons and O(n log n) moves.
+**Theorem 3.8 (worst case).** For every input and every strict weak order, the core performs at most $6.672\,n\lg n + O(n)$ comparisons on the fast path ($15.56\,n\lg n + O(n)$ by the looser height argument on the generic path) and $O(n \log n)$ moves.
 
-*Proof.* Along any root-to-leaf path each partition round either leaves all subproblems with at most s − ⌊s/8⌋ ≤ (7s + 7)/8 elements (good) or decrements the budget (bad). A good round maps s − 7 to at most (7/8)(s − 7), so there are at most ⌊log_{8/7}((n − 7)/26)⌋ + 1 < 5.1909·lg n good rounds above the kernel threshold (including the final good round that crosses ≤ 32), and at most ⌊lg n⌋ + 1 bad rounds before the node is handed to heapsort; the recursion tree has height at most 6.1909·lg n + 1. The nodes of one level are disjoint, and on the fast path a round costs at most 2.08·s ≤ 2.13·s comparisons, so one level costs at most 2.13·n. Heapsort runs on disjoint subarrays and costs at most 2·m·lg m each, kernels at most 4.75·n in total. Sum: 2.13·n·(6.1909·lg n + 1) + 2·n·lg n + 4.75·n ≤ 15.19·n·lg n + O(n) < 15.2·n·lg n + O(n). (On the generic path with leaf limit 20 and crossing-pointer partition, rounds at 21 ≤ s ≤ 32 cost up to 2.19·s, raising the bound slightly to 15.25·n·lg n + O(n).) ∎
+*Proof (potential bound).* Assign potential $\Phi(s) = s \lg s$ to each active subarray of size $s$. For every good partition of $s \ge 33$, $\lfloor s/8 \rfloor / s \ge 4/39 > 0.1$, so every child has size at most $0.9 s$. By convexity of $s \lg s$, $\Phi(s) - \Phi(l) - \Phi(r) \ge H_2(0.1)\, s \approx 0.468996\, s$. A fast-path partition round costs at most $2.13\, s$ comparisons, so all good rounds and terminal heapsorts (coefficient $\le 2$) are paid by $(2.13 / H_2(0.1))\, n \lg n \approx 4.542\, n \lg n$. Bad rounds independently decrement the budget of $\lfloor \lg n \rfloor + 1$ and cost at most $2.13\, n (\lfloor \lg n \rfloor + 1)$ in total across all levels. Summing gives $C_{\text{core}} \le (4.542 + 2.13)\, n \lg n + O(n) = 6.672\, n \lg n + O(n)$. (On the generic path with leaf limit 20, the round coefficient is at most $2.19$, giving $\le 6.86\, n \lg n + O(n)$ by the same potential, or $2.19 \cdot 6.1909 + 2 \approx 15.56\, n \lg n + O(n)$ by the level-height argument.) ∎
 
 *Measured:* McIlroy's adaptive adversary, run directly against the core, forces 3.2–3.8·n·lg n comparisons for n = 10² … 10⁶ (the fallback engages as designed); run against the whole algorithm it is neutralised by the scanner, which sees the adversary's answers as one ascending run and finishes in n + O(1) comparisons. The classical median-of-3 killer sequence costs 11.3·n comparisons at n = 10⁶ (pdqsort 22.6·n, libc++ 58.8·n).
 
@@ -317,9 +317,9 @@ A failed probe emits a U piece of length max(ℓ, elements examined) and the nex
 
 Descending runs are *weakly* descending: the sort is unstable, so reversing a non-increasing run is legitimate. This makes descending inputs with duplicates linear, which strictly descending detection (pdqsort, ipnsort, driftsort) cannot do.
 
-**Theorem 4.1 (overhead on random input).** On a uniformly random permutation the scanner performs at most 8.05 comparisons per probe in expectation, hence at most 8.05·⌈n/ℓ⌉ in total, and its only poorly predicted branch is taken with probability 1/60 per probe.
+**Theorem 4.1 (overhead on random input).** On a uniformly random permutation, the scalar scanner performs at most 8.05 comparisons per probe in expectation (at most 8.20 with the fast-path cheap-comparator 8-pair block extension, since a failing 8-pair block also incurs scalar rechecking: $8 + (8 + 2.2)/60 \approx 8.17 < 8.20$), over at most $\lceil n/L_{\text{stride}} \rceil + \lg(L_{\text{stride}}/8) + 1 = O(n^{1/3})$ probes in total, and its only poorly predicted branch is taken with probability 1/60 per probe.
 
-*Proof.* A failed or successful probe consumes at least ℓ elements, so there are at most ⌈n/ℓ⌉ probes. Let E be the event that no probe's tolerant scan reaches streak − i ≥ ℓ (or succeeds with w − i ≥ ℓ). Reaching streak − i ≥ ℓ requires a monotone subsequence of length at least ⌈0.8ℓ⌉ ≥ 26 inside at most ℓ + 8 consecutive random elements, so P[Eᶜ] ≤ (n/ℓ)·2·C(ℓ + 8, ⌈0.8ℓ⌉)/⌈0.8ℓ⌉! (below 10⁻¹⁹ at ℓ = 32 and exp(−Ω(n^(2/3)·ln n)) asymptotically). On E, every probe stops strictly before i + ℓ and fails with step ℓ, so the next probe starts on elements that no earlier probe has examined, whose relative order is still uniformly random; on Eᶜ the deterministic O(n) scanner bound contributes O(n)·P[Eᶜ] = o(1) to the total expectation. For an unexamined probe, the prefilter always spends 8 comparisons and passes iff the first five elements are monotone, probability 2/5! = 1/60. Given that, the strict extension makes at most Σ_{j≥5} 5!/j! + 1 < 2.2 further comparisons in expectation (the run reaches length j with conditional probability 5!/j!, plus one plateau test). Tolerant mode needs a strict run of length 8, probability 2/8! < 5·10⁻⁵. While the chain is shorter than 32 the outlier budget allows fewer than 8 outliers, so no backtrack can trigger and at most 40 elements are examined at 2 comparisons each; a chain of 32 requires a monotone subsequence of length 32 among at most 40 consecutive random elements, probability at most 2·C(40, 32)/32! < 10⁻²⁷. Total per probe: 8 + 2.2/60 + 80·5·10⁻⁵ + o(1) < 8.05. ∎
+*Proof.* With the exponential probe stride doubling from 8 to $L_{\text{stride}} = \max(32, \lfloor\sqrt[3]{n}\rfloor^2)$, at most $\lg(L_{\text{stride}}/8) + 1$ initial probes occur before reaching stride $L_{\text{stride}}$, and at most $\lceil n/L_{\text{stride}} \rceil$ probes occur thereafter. For each unexamined probe, the prefilter always spends 8 comparisons and passes iff the first five elements are monotone (probability $2/5! = 1/60$). Given that, scalar strict extension makes at most $\sum_{j\ge 5} 5!/j! + 1 < 2.2$ further comparisons in expectation (with the cheap-comparator 8-pair block extension, at most 8 additional block comparisons are spent before scalar rechecking, adding at most $8/60 \approx 0.133$). Tolerant mode requires a strict run of length 8 (probability $2/8! < 5\cdot 10^{-5}$), and reaching an accepted chain of length $L_{\min}(n) \ge 32$ on random input has super-polynomially small probability, contributing $o(1)$ to the expectation. Total per probe is therefore $< 8.05$ (scalar) or $< 8.20$ (cheap block extension). ∎
 
 With ℓ = n^(2/3) this is 8.05·n^(1/3): about 800 comparisons at n = 10⁶, against 2·10⁷ for the sort. In the worst case (any input) the scanner is still linear: every element is examined by one probe, the strict extension costs one comparison per element, and the tolerant extension O(1) (§4.3). *Measured:* enabling the scanner changes the running time on random input by less than the run-to-run noise at n = 10⁵, 10⁶ and 10⁷.
 
@@ -348,96 +348,69 @@ At the end a remaining U run is quicksorted.
 
 The bound is optimal: there are at least r^(n − r) permutations with at most r runs, so Ω(n·lg r) comparisons are necessary for r ≤ n/2.
 
-Exact counts for one run (asserted by the test plan): a sorted, a reversed and an all-equal input of length n ≥ 33 each cost exactly **n + 3 comparisons** (8 in the prefilter, n − 5 in the extension), with 0, ⌊n/2⌋ and 0 swaps. pdqsort and libc++ need 2n to 3n comparisons on the same inputs.
+Exact counts for one run ($n > T_{\text{SMALL}}$): a sorted, an all-equal, and a strict-prefix-descending input each cost exactly **$n + 3$ comparisons** (8 in the prefilter, $n - 5$ in the extension); a plateau longer than 5 elements followed by a strict descent costs exactly **$n + 4$ comparisons** (on the cheap-comparator fast path, a plateau followed by a descent containing ties may examine up to 31 extra pairs in the block that ends the plateau, i.e. at most $n + 35$; see [spec.md §11](spec.md)). pdqsort and libc++ need $2n$ to $3n$ comparisons on the same inputs.
 
-### 4.3 Tolerant chains: outliers extracted in place
+### 4.3 Tolerant chains: lagged-pop outlier extraction in place
 
-After a strict run a[i..j), the scan continues with a write cursor w (the chain is a[i..w)) and a read cursor k (the outlier block is a[w..k)). "y follows x" means !less(y, x) for ascending and !less(x, y) for descending chains. For each next element x:
+After a strict run `a[i..j)` of length $\ge 8$, the scan maintains a write cursor `w` (chain `a[i..w)`), a read cursor `k` (outliers `a[w..k)`), record chain end `top`, reject streak `r`, and non-progress counter `c`. For each element `x = a[k]`:
 
-- **accept** if x follows the chain's last element: swap a[w] ↔ a[k], advance both. The outlier that sat at w moves to k; the outlier block stays contiguous and only rotates.
-- **evict** if x does not follow the last element but follows the one before it: x replaces the last element, which becomes an outlier. This is the right decision for an isolated too-large value.
-- **reject** otherwise: x stays where it is and joins the outlier block.
+- **Accept** if `follows(x, tail)`: swap `a[w]` and `a[k]`, increment `w` and `k`, reset `r = 0`, and reset `c = 0` *only* on genuine progress (`w > top` or `strictly_beyond(x, tail)`).
+- **Lagged pop:** otherwise, if `r > 0` and `!follows(x, prev)` (and `w - i > 2`, a guard that never fails: Lemma 4.7), pop one poisoned chain top (`w -= 1; tail = prev; prev = a[w-2]`).
+- **Evict** if `follows(x, prev)`: replace `a[w-1]` with `x` (sending old `tail` to `a[k]`), reset `r = 0`.
+- **Reject** otherwise: leave `x` untouched and increment `r`.
 
-This is a Lomuto partition with a data-dependent predicate: the chain is extracted and compacted **in place, with no buffer**, and each accepted element is moved at most once. The scan ends when
+The scan stops when `(k - w) > (w - i) / 2` (outlier budget) or `c == 32` (hard stop), undoing the `max(r - 1, 0)` lagged pops from the trailing reject streak and returning `(min(w + undo, k - r), k - r)`. Unlike greedy multi-anchor backtracking, lagged popping peels arbitrarily deep clusters of mistakenly accepted large outliers one step per reject without rescanning and cannot be fooled by a stray outlier inside a reject window.
 
-- the outliers exceed a quarter of the chain (budget), or
-- 8 consecutive untouched rejects occur and **backtracking** fails, or
-- 32 consecutive non-accepts occur.
+**Drop bound (potential).** Fix any non-decreasing subsequence of the input as *good* and call the remaining elements *bad*. Let $\beta$ count the chain elements above the last good element read (all bad, sitting on top of the chain) and define $\Phi = 3\cdot\#\text{bad} - \#\text{dropped}$. Every step preserves $\Phi \ge g$, where $g = 0$ if $\beta = 0$, $2\beta$ if $r = 0$, and $2\beta - 1$ if $r > 0$. Therefore the scanner drops at most $3$ elements per bad element.
 
-Backtracking handles a block of too-large values that were accepted before the truth could be known: if one of the first three rejected elements follows the chain element c ≤ 8 positions below the top, and the 8 rejected elements contain a chain of at least 6 elements from that anchor with at least one strict step, the top c chain elements are dropped into the outlier block (they are adjacent to it, so this moves nothing) and scanning resumes at the first rejected element. When the scan ends, the trailing untouched rejects are *not* part of this probe: they were never moved, so the next probe starts exactly at a true run boundary.
+**Lemma 4.3 (canonical runs).** Every element costs at most 8 comparisons in a tolerant scan. An opposite-direction canonical run triggers at most one strict accept and at most 31 length records, contributing at most a constant $c_0 \le 2112$ outliers (largest observed empirically: 240). Theorem 4.2 and $O(n \log n)$ worst-case time follow directly.
 
-**Lemma 4.3.** There is an absolute constant c₀, depending only on the scanner constants, such that a tolerant scan whose span meets q canonical runs leaves at most c₀·q outliers. Each canonical run is met by the spans of at most two probes. Every element costs O(1) comparisons in a tolerant scan.
+**Lemma 4.7 (the pop guard is redundant).** Whenever the scan is about to make a lagged pop, $w - i \ge 6$. In particular the chain keeps at least two elements, `prev = a[w-2]` stays inside it, and the guard `w - i > 2` can be omitted.
 
-*Proof.* Let R be a canonical run and B the block of its elements inside the span. Outliers arise in three ways: an element is rejected and never accepted later; a chain end is evicted; a successful backtrack drops at most 8 chain elements.
+*Proof.* Count the steps since the scan began: $A$ accepts, $P$ pops, and $N$ non-accept steps (evictions and rejects). Then $w = j + A - P$ and $k = j + A + N$, so $k - w = N + P$. A pop is made only in a step that starts with $r > 0$, hence after at least one reject of the same reject streak, and the popping step is itself a non-accept step. A streak that contains $q \ge 1$ pops therefore contains at least $q + 1$ non-accept steps, and summing over the streaks, $N \ge P + 1$ as soon as $P \ge 1$. Before the first pop no element has left the chain, so $w - i \ge j - i \ge 8$. Now consider a pop made after $p \ge 1$ earlier ones. The step before it was a reject, and the scan did not stop there, so at the head of the popping step $k - w \le \lfloor (w - i)/2 \rfloor$, that is $w - i \ge 2(k - w)$; and $k - w = N + P \ge 2p + 1$. Hence $w - i \ge 4p + 2 \ge 6$. ∎
 
-*R has the scan's direction (or is a plateau).* If an element of B is accepted or evicts, it becomes the chain end, the next element of B follows it and is accepted, and so on to the end of B. So the non-accepted elements of B are a prefix of rejects followed by at most one eviction. Eight rejects in a row trigger a backtrack: if it fails, the scan ends before them; if it succeeds, the anchor is accepted and the rest of B with it. Hence R contributes at most 8 rejects, one eviction and one backtrack.
+**Theorem 4.4 (Single-Chain Theorem).** Let $K = n - \text{LNDS}(a)$ where $\text{LNDS}(a)$ is the length of the longest non-decreasing (or non-increasing) subsequence. Assume:
+1. the first 8 elements are clean and not all equal;
+2. every prefix of length $m \ge 8$ has at most $m/9$ bad elements;
+3. every window of length $\ge 32$ consecutive elements is strictly less than $1/4$ bad.
 
-*R has the opposite direction.* Elements of B weakly move the wrong way. An element of B can be accepted only as the first of B or as a tie with the chain end; after such a tie the last two chain elements are equal and no later element of B can evict. So the evictions inside B are consecutive non-accepts, fewer than 32 by the hard stop; and once an element of B is rejected, all later ones are rejected or are ties. Eight consecutive rejects that all lie in R cannot pass the backtrack test, which demands a strict step in the scan's direction, so the scan ends there. A successful backtrack whose 8-element window starts in R therefore finds R ending inside that window; since the windows of successive backtracks start at strictly increasing positions (the anchor is always accepted after a backtrack), at most 8 of them start in R and at most 7 more overlap its beginning. Each restarts at most one block of fewer than 32 evictions and 8 rejects.
+Then the lagged-pop scanner returns a single S chain and at most $3K$ outliers, and the whole sort performs $n + O(1 + K\lg n)$ comparisons and $O(n + K\lg K)$ moves (with adequate scratch).
 
-Counting crudely, c₀ ≤ 16·(32 + 8 + 8) < 800; the same-direction case alone gives 17. For the second claim, a span that starts in R contains the end of R, and spans are disjoint, so at most one further span, starting earlier, can reach into R. For the third, a step costs at most 2 comparisons and a backtrack attempt at most 45; a failed attempt ends the scan and a successful one is followed by an accept at a new position. ∎
-
-The constant c₀ only enters lower-order terms. For the inputs that motivate the scanner it is tiny: an organ pipe leaves 1 outlier, a sawtooth none (measured).
-
-**Theorem 4.4 (outliers).** Let n ≥ 64 and let the input be weakly ascending (or weakly descending) except for K ≤ n/9 elements with arbitrary values, such that the first 8 elements are clean and not all equal (so the strict extension commits to the true direction before reaching the first outlier), and any two outliers are at least 5 positions apart. Then the algorithm performs n + O(K·lg n) comparisons and O(n + K·lg K) moves. This is linear for K = O(n/lg n) and optimal in general.
-
-*Proof.* Let c_j be the last clean element before an outlier x and c_{j+1} the next. If x follows c_j it is accepted; then c_{j+1} either follows x (x stays, legitimately) or follows c_j and evicts x. If x does not follow c_j but follows c_{j−1}, it evicts c_j and the chain continues through c_{j+1}. Otherwise x is rejected and c_{j+1} is accepted. In each case at most one element per outlier leaves the chain and no two non-accepts are adjacent, so no backtrack or hard stop occurs; after the o-th outlier the chain has at least 4o + 4 elements, which satisfies the budget. The scan therefore reaches the end and returns one S piece of n − K′ elements and one U piece of K′ ≤ K elements, using at most n + 2K + 8 comparisons; n − K′ ≥ 8n/9 ≥ ℓ(n), and the melt rule keeps a run of that size. The core sorts the U piece in O(K·lg K). The final merge is one-sided (§4.5): Σ over outliers of 2·lg(gap) + O(1) ≤ K·(2·lg(n/K) + O(1)) comparisons by concavity, and each element moves at most once. Lower bound: lg(C(n, K)·K!) = Ω(K·lg n). ∎
-
-*Measured* at n = 10⁶: a sorted array with 1 % random swaps costs 1.75 ns and 2.29 comparisons per element (pdqsort 4.9 ns and 16.0 comparisons, libc++ 5.3 ns); the same with √n swaps 0.67 ns and 1.06 comparisons; reversed with 1 % swaps 1.8 ns (pdqsort 11.1). The scanner returns exactly one S and one U piece in all three cases. Random-value overwrites at 5 % density, which violate the spacing hypothesis, give 11 S pieces and 5.6 ns against 11.9. At n = 10⁷ the 1 % swap input (2·10⁵ displaced elements, enough for clusters to appear) splits into 8 chains and costs 3.9 ns against 5.7 for pdqsort; see §7.
+*Proof.* By the drop bound, on any prefix of length $m \ge 8$ at most $3(m/9) = m/3$ elements are dropped, which is at most half the chain length $2m/3$, so the budget never trips. Suppose for contradiction that $c = 32$ trips. Since the last chain-length record (`w > top`), accepts $\le$ pops, so that window has length at most its drops $\le 3b + 2\beta_0$. Extending back to the last good element that was accepted or evicted another adds $\le 4b' - 2\beta_0$ (all good elements in between were rejected). Their union has length at most $4$ times its bad count, contradicting (3). Thus the scan completes in one chain; sorting at most $3K$ outliers takes $O(K\lg K)$ and sparse merging takes $O(K\lg(n/K) + K)$ comparisons and $O(n)$ moves. ∎
 
 ### 4.4 The min-run law and the melt rule
 
-Let κ be the cost of moving one element through one merge level divided by the cost of moving it through one quicksort level (including its share of kernels). Sorting n elements that consist of r equal runs costs κ·lg r per element by merging and lg n by ignoring the runs.
+With the $k$-chain co-rank merge of §4.5, practical break-even run length is ~150–250 elements rather than $n^{2/3}$, so the scanner accepts runs of length $\ge L_{\min}(n) = \max(32, \min(2\lfloor\sqrt n\rfloor, 256), \lfloor\sqrt n\rfloor/4)$ while keeping the exponential probe-stride ceiling at $L_{\text{stride}}(n) = \max(32, \lfloor\sqrt[3]{n}\rfloor^2)$ so random-input scanner overhead remains $O(n^{1/3})$.
 
-**Law 4.5.** Merging pays iff r < n^(1/κ), i.e. iff the runs are longer than **ℓ(n) = n^(1 − 1/κ)**.
+**Melt rule.** When a pristine sorted run of length $s$ meets an unsorted run of length $u$ ($m = s + u$), it is melted into $U$ iff $s\cdot(\lfloor\lg m\rfloor + 1) < \kappa\cdot m$ (with $\kappa = 3$).
 
-*Measured:* a merge level costs ≈ 1.0 ns per element (lookahead merge, §4.5) and a quicksort level 7.64/19.9 ≈ 0.38 ns, so κ ≈ 2.6. The specification takes κ = 3, ℓ(n) = max(32, ⌊n^(1/3)⌋²). Validation: for 250 runs of 4000 at n = 10⁶ (r above n^(1/3) = 100), an earlier build with ℓ = √n merged them and took ≈ 8.7 ns/element, more than quicksorting random data (7.64); with κ = 3 the scanner declines those runs and the same input takes 4.8 (pdqsort 6.7, libc++ 7.5). A faster merge lowers κ and extends the range: with the 4-chain merge of §4.5 (κ ≈ 1.3) runs as short as n^(1/4) would pay.
+**Pristine-only melting.** Note that the potential argument of Theorem 4.2(c) preserves $O(n \log n)$ worst-case time even if non-pristine runs could melt, because melting raises potential by at most $c(\kappa + \lg e)m$. We nevertheless restrict melting to pristine scanner runs because it enforces the cleaner invariant that **every element is quicksorted at most once per generation**, directly simplifying the entropy proof (Theorem 4.5) and bounding repeated write amplification.
 
-**Melt rule.** When a sorted run of length s meets an unsorted run of length u (m = s + u), the alternatives are: quicksort u and merge, cost ≈ u·lg u + κ·m; or demote s and quicksort everything later, cost ≈ m·lg m. The difference is s·lg m + u·lg(1 + s/u) − κ·m ≈ s·(lg m + 1.44) − κ·m, so the run is demoted iff
+### 4.5 Merge kernels, two-sided galloping, and whole-sort entropy
 
-  s·(⌊lg m⌋ + 1) < κ·m.
+The textbook branchless merge step is `c = less(*r, *l); *out++ = c ? *r : *l; r += c; l += !c`. The next loads depend on the updated cursors: a loop-carried chain compare → add → load of latency $\lambda \approx 6\text{–}7$ cycles.
 
-At n = 10⁶ a sorted stretch must be about 15 % of the merge to be kept. This is what makes the scanner safe: an accidental run inside random data is absorbed instead of forcing a κ·m merge.
+**Theorem 4.6 ($k$-chain merge in $\min(n_l, n_r)$ scratch).** Let $L$ and $R$ be sorted with $n_l \le n_r$, $m = n_l + n_r$. Copy $L$ to scratch `buf[0..n_l)` (requiring only $n_l \le \lfloor n/2 \rfloor$ scratch). Find $k - 1$ monotone co-rank cuts $(i_p, j_p)$ for targets $h_p = p\lfloor m/k\rfloor$ via binary search in $O(k \lg n_l)$ comparisons. Shift each right segment $R[j_p..j_{p+1})$ in place to `a[i_{p+1} + j_p ..)` with `memmove`. Then run $k$ interleaved lookahead chains, chain $p$ merging `buf[i_p..i_{p+1})` with its shifted $R$ slice into `a[i_p + j_p .. i_{p+1} + j_{p+1})`. After taking $x$ left and $y$ right elements, write position $i_p + j_p + x + y \le i_{p+1} + j_p + y$ (read position) because $i_p + x \le i_{p+1}$, so the $k$ chains never overwrite unread data and operate independently, reducing latency to $\lambda / k$ per element ($k = 4$ on ARM64, $k = 2$ on 16-GPR x86-64). ∎
 
-**Only pristine runs may melt.** If a run that already absorbed quicksort work could be demoted, its elements would be quicksorted again; nesting this at sizes growing by the factor (lg m + 1)/κ gives inputs on which total work is Θ(n·lg² n/lg lg n). Restricting demotion to runs that come straight from the scanner (cost so far: O(s) comparisons) guarantees that **every element is quicksorted at most once**, which is what Theorem 5.1 needs. For the same reason, after the first failed scratch allocation the driver stops quicksorting for merges and defers everything to one final quicksort.
+**Theorem 4.5 (whole-sort entropy adaptivity).** Let $H$ be key entropy, $H_p$ the entropy of scanner-piece lengths, and $r$ the canonical run count. Under independent uniform pivot sampling with two-sided galloping (`GALLOP_DENSE = 128` in multi-chain merges, `GALLOP_SPARSE = 32` in sparse merges):
+1. *Comparisons:* $\mathbb{E}[C] = O(n(1 + \min(H, \lg r)))$.
+2. *Time and moves (with scratch):* $\mathbb{E}[T] = O(n(1 + \min\{\lg r,\, H + H_p\}))$.
 
-### 4.5 Merge kernels as dependency chains
-
-The textbook branchless merge step is `c = less(*r, *l); *out++ = c ? *r : *l; r += c; l += !c`. The next loads depend on the updated cursors: a loop-carried chain compare → add → load of latency λ ≈ 6–7 cycles. By (2) the loop is latency-bound at λ cycles per element although it has only ≈ 7 µops.
-
-*Measured* (ns per output element, two sorted random u64 runs of equal length):
-
-| merge loop | n = 4·10³ | n = 2·10⁵ | n = 4·10⁶ |
-|---|---|---|---|
-| classic branchless, 1 chain | 1.58 | 1.66 | 1.67 |
-| **lookahead** (heads in registers, both successors loaded before the compare resolves) | 0.94 | 0.97 | 0.99 |
-| 2 chains (front + back) | 0.79 | 0.84 | 0.85 |
-| **4 chains** (co-rank split, each half front + back) | **0.41** | **0.45** | **0.46** |
-
-The classic loop runs at 1.6 ns ≈ 7 cycles per element, as the model predicts. A branchy merge compiled from `if`/`else` source was if-converted by the compiler and timed identically.
-
-*Lookahead.* Keep the two head values in registers and load both successors at the start of the iteration. The value needed two iterations ahead is then available after compare + add + load of the *previous* iteration, so the recurrence is t_{i+1} ≥ t_{i−1} + 7: about 3.5 cycles per element instead of 7 (measured: 4.2). This variant works in place with scratch for the shorter run and is the specification's default.
-
-**Theorem 4.6 (k-chain merge).** Let L and R be sorted, m = |L| + |R|. For any 0 ≤ t ≤ m there are i + j = t with L[0..i) ∪ R[0..j) equal to the t smallest elements, found by binary search in O(lg m) comparisons (co-ranking). Splitting at t = m/2 gives two independent merges; running each from both ends gives four dependency chains for min(i, j, |L| − i, |R| − j) steps (with each remaining half finishing with two chains), so on balanced co-ranks (i ≈ j ≈ m/4) the latency bound drops to λ/4 per element and the merge becomes throughput-bound at ≈ U/W. In general k chains cost max(λ/k, U/W) per element, saturating at k* = ⌈λ·W/U⌉ ≈ 6.
-
-*Proof.* The co-rank exists because merging is monotone, and i ↦ (R[t − i − 1] < L[i]) is monotone, which gives the binary search. The four chains read disjoint index ranges and write disjoint output ranges, so they share no dependency. ∎
-
-The 4-chain merge needs both inputs outside the output range (scratch for the whole merge), so it is specified as an optional extension. The kernel's 17..32 merge is the 2-chain version of the same idea.
-
-*One-sided merging.* When one run is at least 8 times shorter than the other, the merge switches to the Hwang–Lin scheme: for each element of the short run, exponential then binary search in the long run and one `memmove` of the block passed over. Cost: at most s·(2·lg(m/s) + O(1)) comparisons for a short side of s elements, and each element is moved once at copy speed. Before any merge, three shortcuts apply: already ordered (1 comparison, 0 moves), fully reversed order (rotation), and trimming both ends by binary search. *Measured:* a sorted array with a random 5 % tail takes 1.3 ns/element at n = 10⁶ (pdqsort 12.3, libc++ 12.3, libc++ `stable_sort` 6.4).
+*Proof sketch.* (1) In any merge, equal values of key $v$ form one contiguous block per side. With two-sided galloping, emitting a block of length $g$ costs $\varphi(g) = \min(2g, c_0 + 2\lg(1 + g))$ comparisons, which is concave. At Powersort depth $d$ there are at most $2^d$ merges; by Jensen's inequality, value $v$ costs at most $\min(2n_v, 2^{d+1}\varphi(n_v / 2^{d+1}))$ at depth $d$. Summing over depths yields $O(n_v) + 2n_v\lg(n/n_v)$, and summing over all values $v$ gives $2nH + O(n)$ merge comparisons (plus $o(n)$ per-merge setup over $O(\sqrt n)$ merges). Quicksorted U pieces are disjoint per generation, so by conditional entropy $\sum_i |U_i| H(U_i) \le nH$ and Theorem 3.6 gives $O(n(1 + H))$ core comparisons. Combining with Theorem 4.2 gives $O(n(1 + \min(H, \lg r)))$. (2) Physical merges still move $\Theta(M)$ elements where $M \le n(H_p + O(1))$ by Powersort, giving $O(n(1 + H + H_p))$ together with $O(n(1 + \lg r))$. *(Counterexample showing whole-sort time cannot be $O(n(1+H))$ without changing the merge architecture: $n = r^3$ with $r$ runs of $r^2/2$ zeros followed by $r^2/2$ ones has $H = 1$ yet moves $\Theta(n\lg r)$ elements across Powersort merges.)* ∎
 
 ---
 
 ## 5. The whole algorithm
 
-**Theorem 5.1.** For every input of length n and every strict weak order, laminar sort
+**Theorem 5.1.** For every input of length $n < 2^{62}$ and every strict weak order, laminar sort
 (i) terminates with a sorted permutation of the input;
-(ii) performs O(n log n) comparisons and moves — at most (2·15.2 + 1)·n·lg n + O(n) < 32·n·lg n + O(n) comparisons;
-(iii) uses O(log n) stack: at most ⌊lg n⌋ core frames, log₃ n pivot frames, a 66-entry run stack and a 32-element kernel buffer;
-(iv) uses at most ⌊n/2⌋ elements of heap scratch, requested lazily and only when two sorted runs must be physically merged; if the request fails, (i)–(iii) still hold.
+(ii) performs $O(n \log n)$ comparisons and moves — at most $14.4\,n\lg n + O(n)$ comparisons on the fast path by the potential bound of Theorem 3.8 (and strictly fewer than $32\,n\lg n + O(n)$ by the looser height bound);
+(iii) uses $O(\log n)$ stack: at most $\lfloor\lg n\rfloor$ core frames, $\log_3 n$ pivot frames, a 66-entry run stack, and at most a 64-element leaf buffer (plus up to a 16 KiB / 512-element local buffer in the no-heap profile);
+(iv) uses at most $\lfloor n/2 \rfloor$ elements of heap scratch, requested lazily and only when two sorted runs must be physically merged; if the request fails, (i)–(iii) still hold.
 
-*Proof.* (i) Every primitive permutes its range: networks and partitions exchange or cyclically move elements, the tolerant scan only swaps, merges are permutations by construction. Sortedness: an S piece is a verified chain; a physical merge of two sorted runs is sorted; a U run is never declared sorted except by the core, whose correctness is that of quicksort with a correct partition, kernels and heapsort. (ii) The scan examines each element O(1) times. The stack performs a Powersort merge tree of height at most ⌈lg n⌉ + 1 whose physical merges cost at most the merged length, plus at most 2·lg n trimming comparisons per merge over at most n/16 merges (at most (1/8)·n·lg n in total, since every S piece has length ≥ 32 and alternates with at most one outlier piece). Before the first scratch failure every element is quicksorted at most once (pristine-melt rule); after it, at most once more in the final call. Each quicksort call costs at most 15.2·m·lg m (15.25·m·lg m on the generic path, Theorem 3.8) on disjoint ranges per generation; summing gives at most (2·15.25 + 1.125)·n·lg n + O(n) < 32·n·lg n + O(n) comparisons. (iii) Theorem 3.9; the Powersort stack never holds more than ⌈lg n⌉ + 2 entries (using exact 128-bit scaled midpoints ⌊2⁶²·x/n⌋ so node powers remain in [1, 63] for all n < 2⁶³). (iv) A merge copies the shorter trimmed run only (or the whole trimmed merge when it fits within the same ⌊n/2⌋ scratch cap for four-chain merging). ∎
+*Proof.* (i) Every primitive permutes its range: networks and partitions exchange or cyclically move elements, the tolerant scan only swaps, and merges are permutations by construction. Sortedness: an S piece is a verified chain; a physical merge of two sorted runs is sorted; a U run is never declared sorted except by the core, whose correctness is that of quicksort with a correct partition, kernels and heapsort. (ii) The scan examines each element $O(1)$ times. With $L_{\min}(n) = \Theta(\sqrt n)$ there are $O(\sqrt n)$ accepted S pieces (and unconditionally at most $n/32$ pieces since $L_{\min} \ge 32$), so the Powersort merge tree has physical merge volume at most $M \le n\lg n + O(n)$ (and $\le \frac{1}{2}n\lg n + O(n)$ asymptotically for $L_{\min} = \Theta(\sqrt n)$), plus $O(\sqrt n \lg n)$ trimming comparisons. Before the first scratch failure every element is quicksorted at most once (pristine-melt rule); after it, at most once more in the final call. By Theorem 3.8 each fast-path quicksort generation costs at most $6.672\,n\lg n + O(n)$ comparisons ($6.86\,n\lg n + O(n)$ generic), so two generations plus merges give at most $(2 \cdot 6.672 + 1)\,n\lg n + O(n) \approx 14.344\,n\lg n + O(n) < 14.4\,n\lg n + O(n)$ (and $< 32\,n\lg n + O(n)$ under the coarser height bound). (iii) Theorem 3.9; using exact 128-bit scaled midpoints $\lfloor 2^{62} x / n \rfloor$, node powers stay strictly in $[1, 63]$ for all $n < 2^{62}$, so the Powersort stack never exceeds 65 live entries (capacity 66). (iv) Every buffered merge (including the $k$-chain co-rank merge of Theorem 4.6) copies only the shorter trimmed run, requiring at most $\min(n_l, n_r) \le \lfloor n/2 \rfloor$ elements of scratch. ∎
 
-*In-place profile.* With scratch capacity 0 the algorithm never allocates: single-run inputs and merges resolvable by the ordered or rotation shortcut remain linear, everything else is handled by the core in O(n log n). This is the profile for languages whose unstable sort must not allocate.
+*In-place profile (`SCRATCH_DIV = 0`).* With heap scratch disabled, the scanner raises $L_{\min} = \max(32, \lfloor n/16 \rfloor)$ so at most 16 runs are accepted, and merges use recursive co-rank half-split block exchanges backed by a small stack buffer (512 elements on the fast path; up to 16 KiB, 4–512 elements, or 0 above 4096 B on the generic path), guaranteeing $O(n \log n)$ moves and zero heap allocations.
 
 *Stability.* The algorithm is not stable (the partition, the reversal of weakly descending runs and the tolerant scan all reorder equal elements). A stable variant would replace the core by a stable partition into scratch and restrict descending runs to strict ones; that is a different algorithm (driftsort's territory) and out of scope.
 
@@ -464,7 +437,7 @@ The 4-chain merge needs both inputs outside the output range (scratch for the wh
 
 ### 6.2 Measured, prototype (preliminary)
 
-Apple M5 Pro, Apple clang 21, `-O3`, u64 keys, ns per element (lower is better). Each timing is the minimum over passes of the time to sort a batch of *distinct* inputs; other processes were running on the machine, so differences below ≈ 10 % are not significant. Stage 2 must reproduce these numbers with the plan in [spec.md §10](spec.md). Raw outputs are in [prototype/results/](prototype/results/). The input generators are defined in [spec.md §10.2](spec.md).
+Apple M5 Pro, Apple clang 21, `-O3`, u64 keys, ns per element (lower is better). Each timing is the minimum over passes of the time to sort a batch of *distinct* inputs; other processes were running on the machine, so differences below ≈ 10 % are not significant. Stage 2 must reproduce these numbers with the plan in [spec.md §10](spec.md). The raw outputs of those prototype runs are not part of this repository; current measurements of the canonical implementation are in [benchmarks.md](benchmarks.md). The input generators are defined in [spec.md §10.2](spec.md).
 
 `std::less<u64>` comparator (all three libraries run their branchless paths):
 

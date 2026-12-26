@@ -17,6 +17,13 @@ The name comes from the central idea: already-ordered stretches ("laminar runs")
 | `go/laminar.go` | Standalone Go package (`github.com/DaniG2k/laminar-sort/go`) implementing the zero-allocation, zero-`unsafe` scalar numeric variant proposed for Go's `slices.Sort`. |
 | `go/laminar_test.go` | Exhaustive 0–1 sorting network tests ($n \le 16$), pattern tests, NaN payload & signed-zero preservation, 0-alloc assertions, and fuzz target. |
 | `go/laminar_bench_test.go` | Reproducible `testing.B` benchmarks comparing `laminar.Sort` against Go's standard library `slices.Sort`. |
+| `cpp/include/laminar_sort.hpp` | Canonical header-only C++20 library (`laminar::sort`, `laminar::sort_no_heap`) implementing the full `docs/spec.md` v2 algorithm: a fast path for trivially copyable elements up to 16 bytes and a generic path for any random-access, permutable range (move-only types, `std::string`, large structs, proxy iterators). |
+| `cpp/ffi/` | `extern "C"` entry points (`laminar_sort_u64`, `laminar_sort_f64_no_heap`, callback variants, …) for C callers and benchmark harnesses such as `sort-research-rs`. |
+| `cpp/tests/test_laminar.cpp` | C++ test suite for the categories of `docs/spec.md` §10.1: exhaustive kernels, exact comparison counts, McIlroy's adversary, allocation failure, a throw-on-every-comparison exception sweep, inconsistent comparators, and differential fuzzing; plus direct fuzzing of the merge kernels, entropy-adaptivity counts for every merge path, throwing element moves, non-contiguous and proxy iterators, and an ADL-hijacking regression test. |
+| `cpp/tests/test_odr_tu.cpp`, `odr_probe.hpp` | A second translation unit built with every `LAMINAR_*` switch changed and linked into the test binary: both configurations must coexist (no ODR violation). |
+| `cpp/tests/test_ffi_c99.c` | Smoke test of the C ABI compiled as strict C99 (`-std=c99 -Wall -Wextra -Wpedantic -Werror`). |
+| `cpp/tests/test_fast_math.cpp` | `NaN` placement in a translation unit built with `-ffast-math`. |
+| `cpp/bench/bench_laminar.cpp` | Fresh-input benchmark against `std::sort` and `std::stable_sort` (ns/element and comparisons/element). |
 | `docs/theory.md` | Mathematical analysis: superscalar comparator network cost model, recursive pseudomedian comparison bound ($1.0000\,n\lg n + O(n)$), fat-on-demand multiset entropy bound, outlier-tolerant scanner guarantees, and worst-case $O(n \log n)$ proofs. |
 | `docs/spec.md` | Formal algorithm specification and complete sorting network listings ($n = 2..16$). |
 | `docs/benchmarks.md` | Paired interleaved benchmark results on `linux/amd64` (Intel Xeon Platinum 8358) and `darwin/arm64` (Apple M5 Pro). |
@@ -103,6 +110,32 @@ Run Go tests (including exhaustive 0–1 sorting network checks and 0-alloc chec
 ```sh
 make test-go
 make bench-go
+```
+
+### C++
+
+```cpp
+#include "laminar_sort.hpp"   // -Icpp/include, C++20
+
+std::vector<double> xs = {3.5, -0.0, 1.25, 0.0};
+laminar::sort(xs.begin(), xs.end());                       // like std::sort
+laminar::sort(xs.begin(), xs.end(), std::greater<>{});     // any strict weak order
+laminar::sort_no_heap(xs.begin(), xs.end());               // never allocates
+```
+
+Contract in brief (full text in [`docs/spec.md`](docs/spec.md) §1 and §9.2):
+
+- Iterators must be random-access and `std::permutable`; contiguous ranges of trivially copyable elements up to 16 bytes take the fast path, everything else (including proxy-reference iterators) the generic path.
+- If the comparator throws or is not a strict weak order, the range is still a permutation of its input. **This guarantee assumes that moving and swapping elements does not throw.** A throwing move never leaks or corrupts memory, but it can leave moved-from elements in the range, and if it throws while a comparator exception is already unwinding, `std::terminate` is called.
+- Under `std::less` / `std::greater`, floating-point `NaN`s are placed before all numbers (ascending) or after them (descending), payloads and signed zeros intact; `float`/`double` `NaN`s are recognised by bit pattern, so this also holds under `-ffast-math`.
+- The `LAMINAR_*` build switches are part of the instantiated names, so translation units compiled with different switches can be linked together.
+
+Run the C++ tests (`-O3`, and under AddressSanitizer + UBSan) and benchmarks; `CXX` / `CC` select the compilers (default `clang++` / `cc`):
+
+```sh
+make test-cpp
+make test-cpp-asan
+make bench-cpp BENCH_ARGS="--sizes 1000000 --types i64"
 ```
 
 ### Exhaustive sorting-network & spec verification
