@@ -1,6 +1,31 @@
 # Benchmarks
 
-All benchmark results below were collected using paired, interleaved runs (`base` vs `laminar` alternating in the same session) with zero heap allocations on Go and exact output checksum verification on CRuby.
+All benchmark results below were collected using fresh inputs and exact output verification.
+
+---
+
+## 0. Canonical C++20 v2 vs SOTA (`Voultapher/sort-research-rs`)
+
+Measured on Apple M5 Pro (`darwin/arm64`, Apple Clang 21 `-O3 -std=c++20`, Rust `1.100.0`, Criterion 15 samples, `u64`, $n = 1{,}000{,}000$, **ns/element**, lower is better):
+
+| Pattern | **Laminar v2** | **Laminar (no-heap)** | `ipnsort` | `driftsort` (Rust std) | `glidesort` | `dmsort` | `crumsort` | `pdqsort` | libc++ `std::sort` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `random` | **7.41** | **7.40** | 8.31 | 10.43 | 9.54 | 8.85 | 9.00 | 15.93 | 14.67 |
+| `random_z1` | **5.22** | **5.29** | 5.61 | 6.52 | 6.92 | 6.24 | 5.97 | 9.54 | 9.26 |
+| `random_d20` | 1.94 | 1.95 | 1.94 | 2.00 | 2.89 | 2.52 | **1.87** | 2.92 | 3.72 |
+| `random_p5` | 1.14 | 1.28 | **1.06** | 1.21 | 2.88 | 1.79 | 6.50 | 1.39 | 1.40 |
+| `random_s95` | **0.96** | 1.88 | 9.50 | 2.59 | 1.75 | 8.27 | 2.76 | 13.40 | 13.60 |
+| `random_s99` | **0.49** | 0.94 | 8.85 | 2.20 | 1.59 | 6.88 | 1.17 | 10.96 | 11.74 |
+| `random_m50` | **0.62** | 2.02 | 9.71 | 2.14 | 0.93 | 6.90 | 2.44 | 15.37 | 28.36 |
+| `ascending` | **0.10** | **0.10** | 0.23 | 0.24 | 0.24 | 0.70 | **0.10** | 0.51 | 0.68 |
+| `descending` | 0.25 | 0.25 | 0.34 | 0.34 | 0.34 | 8.29 | **0.22** | 0.87 | 1.16 |
+| `pipe_organ` | **0.75** | 2.17 | 9.84 | 4.08 | 2.03 | 16.89 | 5.60 | 15.59 | 32.77 |
+| `saw_ascending` | **2.45** | 7.77 | 9.10 | 8.81 | 3.23 | 9.52 | 11.54 | 16.40 | 16.43 |
+| `saws_long` | **2.70** | 7.76 | 8.97 | 8.82 | 3.34 | 9.42 | 11.63 | 16.29 | 16.26 |
+| **Geomean (12 patterns)** | **1.10** | **1.80** | 3.61 | 2.47 | 1.92 | 5.55 | 2.57 | 6.09 | 7.28 |
+
+- **Laminar v2** is fastest (within 1.5%) on **9 of 12 patterns**, with a **1.10 ns/element** geometric mean — **1.75×** faster than `glidesort`, **2.25×** faster than `driftsort`, **2.34×** faster than `crumsort`, **3.28×** faster than `ipnsort`, **5.05×** faster than `dmsort`, **5.54×** faster than `pdqsort`, and **6.62×** faster than libc++ `std::sort`.
+- Even **Laminar v2 (`sort_no_heap`)** (zero heap allocations) achieves a **1.80 ns/element** geometric mean, ahead of `glidesort`, `driftsort`, `crumsort`, and `ipnsort`.
 
 ---
 

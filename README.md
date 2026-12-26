@@ -38,14 +38,14 @@ The name comes from the central idea: already-ordered stretches ("laminar runs")
 
 ![Laminar Sort vs pdqsort animated comparison](docs/assets/laminar_visual.gif)
 
-1. **Up-front `NaN` separation (floats):** For floating-point slices, `NaN` values are moved to the front once before sorting, preserving `NaN` payloads and signed zeros (`-0.0` / `+0.0`) while letting inner loops compile to branchless `FMIN`/`FMAX` (`arm64`) or `MINSD`/`MAXSD` (`amd64`).
-2. **Branchless sorting networks ($n \le 16$) and two-ended merge ($17 \le n \le 32$):** Small scalar inputs use minimal/best-known comparator networks with zero data-dependent branches; sizes 17–32 split into two networks and merge from both ends simultaneously. For key-value sorts (`sort_by` in CRuby PR #20921 and `LaminarSort.sort_by` here), inputs with $n \le 16$ use a stable insertion sort instead so ties stay in input order for backward compatibility with existing Ruby code.
-3. **Outlier-tolerant natural run detection:** Scans for ascending or descending runs (tolerating isolated outliers and short outlier clusters) so sorted, reversed, rotated, organ-pipe, and nearly-sorted inputs skip full quicksort.
+1. **Up-front `NaN` separation (floats):** For floating-point slices under default `<` / `>`, `NaN` values are separated once via bit-pattern detection and raw byte swaps (working even under `-ffast-math`), preserving `NaN` payloads and signed zeros (`-0.0` / `+0.0`).
+2. **Branchless sorting networks ($n \le 16$), two-ended merge ($17 \le n \le 32$), and 4-network leaf ($33 \le n \le 64$):** Small scalar inputs use proven-minimal / best-known comparator networks with zero data-dependent branches; cheap $\le 16$-byte comparators extend leaves to $n \le 64$ via four networks and three bidirectional merges.
+3. **Lagged-pop outlier-tolerant run scanner:** Scans for weakly ascending or descending runs, peeling isolated *and* clustered outliers into contiguous in-place pockets without rescanning (dropping at most $3K$ elements per $K$ outliers) while using an exponential probe stride so random-input overhead stays $O(n^{1/3})$.
 4. **Branchless quicksort core:**
-   - **Sublinear recursive median-of-3 pivot sampling:** Scales sample size sublinearly with subarray length to drive expected comparisons close to $n \lg n$.
-   - **Cyclic branchless Lomuto partitioning:** Uses a conditional counter increment instead of unpredictable branches.
-   - **Equal-key stripping & heapsort fallback:** Strips keys equal to the pivot when partitions skew or match a left ancestor pivot, and falls back to heapsort when a logarithmic bad-split budget is exhausted, guaranteeing $O(n \log n)$ worst-case time.
-5. **Merge:** Merges discovered runs either via a bounded-pass in-place stack-buffered merger (Go, `0 allocs/op`) or a Powersort stack with co-rank splitting and pristine-melt (Ruby reference & CRuby C99 port).
+   - **Sublinear recursive median-of-3 pivot sampling:** Scales sample size sublinearly ($\Theta(n^{0.575})$) with 1-word 3-sample packing for $n < 2^{16}$, driving expected comparisons close to $n \lg n$.
+   - **2× unrolled cyclic branchless Lomuto partitioning:** Zero unpredictable branches per element.
+   - **Equal-key stripping & heapsort fallback:** Strips keys equal to the pivot on ancestor matches or skewed splits (Rules A & C) and falls back to heapsort when a logarithmic bad-split budget is exhausted, guaranteeing $O(n \log n)$ worst-case time ($\le 14.4\,n\lg n + O(n)$ fast-path comparisons).
+5. **Multi-chain co-rank merge & two-sided galloping:** Merges discovered runs via a Powersort stack with pristine-melt, block-skip sparse merging for outlier pockets, and $k$-chain co-rank merging (4 chains on ARM64, 2 on x86-64) in only $\min(n_l, n_r) \le \lfloor n/2 \rfloor$ scratch — with two-sided galloping restoring $O(n(1 + \min(H, \lg r)))$ expected comparisons and a zero-heap co-rank fallback (`sort_no_heap`).
 
 ---
 
@@ -126,7 +126,7 @@ laminar::sort_no_heap(xs.begin(), xs.end());               // never allocates
 Contract in brief (full text in [`docs/spec.md`](docs/spec.md) §1 and §9.2):
 
 - Iterators must be random-access and `std::permutable`; contiguous ranges of trivially copyable elements up to 16 bytes take the fast path, everything else (including proxy-reference iterators) the generic path.
-- If the comparator throws or is not a strict weak order, the range is still a permutation of its input. **This guarantee assumes that moving and swapping elements does not throw.** A throwing move never leaks or corrupts memory, but it can leave moved-from elements in the range, and if it throws while a comparator exception is already unwinding, `std::terminate` is called.
+- If the comparator throws or is not a strict weak order, the range is still a permutation of its input. **This guarantee assumes that moving and swapping elements does not throw.** A throwing move never leaks, corrupts memory, or calls `std::terminate` (secondary move exceptions during unwinding are suppressed so the original exception propagates), though it can leave moved-from elements in the range.
 - Under `std::less` / `std::greater`, floating-point `NaN`s are placed before all numbers (ascending) or after them (descending), payloads and signed zeros intact; `float`/`double` `NaN`s are recognised by bit pattern, so this also holds under `-ffast-math`.
 - The `LAMINAR_*` build switches are part of the instantiated names, so translation units compiled with different switches can be linked together.
 
@@ -146,7 +146,27 @@ make verify
 
 ---
 
-## Headline benchmarks (Go `laminar.Sort` vs `slices.Sort`)
+## Headline SOTA benchmarks (`sort-research-rs`, `u64`, $n = 10^6$)
+
+Measured on Apple M5 Pro (`darwin/arm64`, Criterion 15 samples, `ns/element`, lower is better) inside a local checkout of [`Voultapher/sort-research-rs`](https://github.com/Voultapher/sort-research-rs) (passing all 282 supported functionality and safety tests; full tables including Go & CRuby in [`docs/benchmarks.md`](docs/benchmarks.md)):
+
+| Pattern | **Laminar v2** | **Laminar (no-heap)** | `ipnsort` | `driftsort` (Rust std) | `glidesort` | `dmsort` | `crumsort` | `pdqsort` | libc++ `std::sort` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `random` | **7.41** | **7.40** | 8.31 | 10.43 | 9.54 | 8.85 | 9.00 | 15.93 | 14.67 |
+| `random_z1` | **5.22** | **5.29** | 5.61 | 6.52 | 6.92 | 6.24 | 5.97 | 9.54 | 9.26 |
+| `random_d20` | 1.94 | 1.95 | 1.94 | 2.00 | 2.89 | 2.52 | **1.87** | 2.92 | 3.72 |
+| `random_p5` | 1.14 | 1.28 | **1.06** | 1.21 | 2.88 | 1.79 | 6.50 | 1.39 | 1.40 |
+| `random_s95` | **0.96** | 1.88 | 9.50 | 2.59 | 1.75 | 8.27 | 2.76 | 13.40 | 13.60 |
+| `random_s99` | **0.49** | 0.94 | 8.85 | 2.20 | 1.59 | 6.88 | 1.17 | 10.96 | 11.74 |
+| `random_m50` | **0.62** | 2.02 | 9.71 | 2.14 | 0.93 | 6.90 | 2.44 | 15.37 | 28.36 |
+| `ascending` | **0.10** | **0.10** | 0.23 | 0.24 | 0.24 | 0.70 | **0.10** | 0.51 | 0.68 |
+| `descending` | 0.25 | 0.25 | 0.34 | 0.34 | 0.34 | 8.29 | **0.22** | 0.87 | 1.16 |
+| `pipe_organ` | **0.75** | 2.17 | 9.84 | 4.08 | 2.03 | 16.89 | 5.60 | 15.59 | 32.77 |
+| `saw_ascending` | **2.45** | 7.77 | 9.10 | 8.81 | 3.23 | 9.52 | 11.54 | 16.40 | 16.43 |
+| `saws_long` | **2.70** | 7.76 | 8.97 | 8.82 | 3.34 | 9.42 | 11.63 | 16.29 | 16.26 |
+| **Geomean (12)** | **1.10** | **1.80** | 3.61 | 2.47 | 1.92 | 5.55 | 2.57 | 6.09 | 7.28 |
+
+### Headline Go benchmarks (`laminar.Sort` vs `slices.Sort`)
 
 Paired interleaved `benchstat` results (`0 B/op`, `0 allocs/op` throughout; full tables in [`docs/benchmarks.md`](docs/benchmarks.md)):
 
