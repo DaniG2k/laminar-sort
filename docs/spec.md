@@ -100,15 +100,15 @@ CE(i, j):                        # i < j; afterwards x[i] ≤ x[j]
     x[i] = lo;  x[j] = hi
 ```
 
-Both selects must compile to conditional moves (check the assembly: no branch on `c`). `x` is a local array of `NET_MAX` elements that the compiler keeps in registers.
+Both selects must compile to conditional moves (check the assembly: no branch on `c`). The elements `x0 … x(n−1)` live in `n` local scalar variables that the compiler keeps in registers (not a local array copied with `memcpy`, which can stall store-to-load forwarding on x86-64).
 
 ```
 net_sort(src, dst, n):           # 0 ≤ n ≤ 16; src == dst is allowed
     n == 0: return
     n == 1: dst[0] = src[0]; return
-    copy src[0..n) to local x[0..n)
+    load src[0..n) into local scalars x0..x(n-1)
     apply the comparators of network n (§4.2), layer by layer, left to right
-    copy x[0..n) to dst[0..n)
+    store x0..x(n-1) to dst[0..n)
 ```
 
 Each n has its own straight-line function; `net_sort` dispatches with one `switch`.
@@ -369,11 +369,13 @@ When $n < 2^{16}$, `pseudomedian` at `h == 1` may extract three independent indi
 ### 5.2 Pivot selection
 
 ```
-med3(v, a, b, c) -> index:                       # 3 comparisons, no branch
+med3(v, a, b, c) -> index:                       # 0 comparisons if two indices coincide, else 3 (no branch)
+    if a == b or a == c: return a
+    if b == c: return b
     ab = less(v[a], v[b]);  bc = less(v[b], v[c]);  ac = less(v[a], v[c])
     return (ab == bc) ? b : ((ab == ac) ? c : a)
 
-pseudomedian(v, n, h, rng) -> index:             # h ≥ 1; uses 3^h samples, 1.5·(3^h − 1) comparisons
+pseudomedian(v, n, h, rng) -> index:             # h ≥ 1; uses 3^h samples, at most 1.5·(3^h − 1) comparisons
     if h == 1:
         a = rng.below(n);  b = rng.below(n);  c = rng.below(n)      # in this order
         return med3(v, a, b, c)

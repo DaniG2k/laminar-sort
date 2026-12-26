@@ -756,7 +756,7 @@ constexpr unsigned sample_height(u64 n) noexcept {
 #define LAMINAR_DETAIL_EACH_15(F) LAMINAR_DETAIL_EACH_14(F) F(14)
 #define LAMINAR_DETAIL_EACH_16(F) LAMINAR_DETAIL_EACH_15(F) F(15)
 #define LAMINAR_DETAIL_LOAD(i) T x##i = src[i];
-#define LAMINAR_DETAIL_STORE(i) dst[i] = x##i;
+#define LAMINAR_DETAIL_STORE(i) dst[i] = std::as_const(x##i);
 
 // Compare-exchange. Both selects share one condition, so the pair is always a permutation of its
 // inputs (two independent min/max selects would duplicate one of -0.0 / +0.0), and both compile
@@ -975,13 +975,13 @@ LAMINAR_ALWAYS_INLINE size_t partition(T* v, size_t n, Pred pred) {
     for (; n - r >= 2; r += 2) {  // unrolled twice
         const T x0 = v[r];
         const bool c0 = pred(x0);
-        v[gap] = v[lt];
+        v[gap] = std::as_const(v[lt]);
         v[lt] = x0;
         lt += c0;
         gap = r;  // the hole is v[r] while the second predicate runs: keeps the guard exact
         const T x1 = v[r + 1];
         const bool c1 = pred(x1);
-        v[r] = v[lt];
+        v[r] = std::as_const(v[lt]);
         v[lt] = x1;
         lt += c1;
         gap = r + 1;
@@ -989,14 +989,14 @@ LAMINAR_ALWAYS_INLINE size_t partition(T* v, size_t n, Pred pred) {
     for (; r != n; ++r) {
         const T x = v[r];
         const bool c = pred(x);
-        v[gap] = v[lt];
+        v[gap] = std::as_const(v[lt]);
         v[lt] = x;
         gap = r;
         lt += c;
     }
     const bool c = pred(tmp);
     restore.dismiss();
-    v[gap] = v[lt];
+    v[gap] = std::as_const(v[lt]);
     v[lt] = tmp;
     return lt + c;
 }
@@ -1011,7 +1011,7 @@ LAMINAR_NOINLINE void heapsort(T* v, size_t n, Less& less) {
             if (c >= m) break;
             if (c + 1 < m && less(v[c], v[c + 1])) ++c;
             if (!less(x, v[c])) break;
-            v[i] = v[c];
+            v[i] = std::as_const(v[c]);
             i = c;
         }
     };
@@ -1291,7 +1291,7 @@ struct fast_merges {
             size_t l0[Chains], r0[Chains];
             for (size_t p = 0; p < Chains; ++p) {
                 x[p] = left[l[p]];
-                y[p] = a[r[p]];
+                y[p] = std::as_const(a[r[p]]);
                 l0[p] = l[p];
                 r0[p] = r[p];
             }
@@ -1344,7 +1344,7 @@ struct fast_merges {
             T x[Chains], y[Chains];
             size_t l1[Chains], r1[Chains];
             for (size_t p = 0; p < Chains; ++p) {
-                x[p] = a[l[p] - 1];
+                x[p] = std::as_const(a[l[p] - 1]);
                 y[p] = right[r[p] - 1];
                 l1[p] = l[p];
                 r1[p] = r[p];
@@ -1414,7 +1414,7 @@ struct fast_merges {
                 r += size_t{c0} + size_t{c1} + size_t{c2};
             } else {
                 while (r != nr && less(right[r], x)) {
-                    dst[r] = right[r];
+                    dst[r] = std::as_const(right[r]);
                     ++r;
                 }
             }
@@ -1439,7 +1439,7 @@ struct fast_merges {
                 std::memmove(a + li + r, right + r, (q - r) * sizeof(T));
                 r = q;
             } else {
-                for (; r != nr && less(right[r], x); ++r) a[li + r] = right[r];
+                for (; r != nr && less(right[r], x); ++r) a[li + r] = std::as_const(right[r]);
             }
             a[li + r] = x;
             ++li;
@@ -1480,7 +1480,7 @@ struct fast_merges {
                 l -= size_t{c1} + size_t{c2} + size_t{c3};
             } else {
                 while (l != 0 && less(x, a[l - 1])) {
-                    a[l - 1 + s] = a[l - 1];
+                    a[l - 1 + s] = std::as_const(a[l - 1]);
                     --l;
                 }
             }
@@ -1503,7 +1503,7 @@ struct fast_merges {
                 std::memmove(a + p + s, a + p, (l - p) * sizeof(T));
                 l = p;
             } else {
-                for (; l != 0 && less(x, a[l - 1]); --l) a[l - 1 + s] = a[l - 1];
+                for (; l != 0 && less(x, a[l - 1]); --l) a[l - 1 + s] = std::as_const(a[l - 1]);
             }
             a[l + s - 1] = x;
             --s;
@@ -1631,8 +1631,8 @@ struct fast_kernel {
                 const size_t m = size_t{c0} + size_t{c1} + size_t{c2};
                 w += m;
                 k += m;
-                prev = a[w - 2];
-                tail = a[w - 1];
+                prev = std::as_const(a[w - 2]);
+                tail = std::as_const(a[w - 1]);
             } else if (k > w && k + 4 <= n) {
                 // One to three outliers: carry them in registers and shift the chain under them.
                 const size_t g = k - w;
@@ -1655,21 +1655,21 @@ struct fast_kernel {
                 }
                 while (k < n && !bad(a[k], tail)) {
                     const T x = a[k];
-                    a[k] = a[w];
+                    a[k] = std::as_const(a[w]);
                     a[w] = x;
                     ++w;
                     ++k;
-                    prev = tail;
+                    prev = std::as_const(tail);
                     tail = x;
                 }
                 if (k == n) break;
             } else if (!bad(a[k], tail)) {
                 const T x = a[k];
-                a[k] = a[w];
+                a[k] = std::as_const(a[w]);
                 a[w] = x;
                 ++w;
                 ++k;
-                prev = tail;
+                prev = std::as_const(tail);
                 tail = x;
                 continue;
             }
@@ -1693,8 +1693,8 @@ struct fast_kernel {
                 // at least 2p + 1, which the stop test below allows only while w - i >= 4p + 2
                 // (spec §6.3, theory L4.7).
                 --w;
-                tail = prev;
-                prev = a[w - 2];
+                tail = std::as_const(prev);
+                prev = std::as_const(a[w - 2]);
                 evict = !bad(x, prev);
             }
             a[w - 1] = evict ? x : tail;  // evict: x replaces the chain end, which becomes an outlier

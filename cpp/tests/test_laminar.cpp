@@ -838,6 +838,22 @@ void check_floats(const char* name) {
     }
 }
 
+// Trivially copyable element whose templated operator=(U&) beats implicit operator=(const T&)
+// when assigned from a mutable lvalue. Fast-path stores must bind to const T& or rvalues.
+struct GreedyAssign {
+    u64 key = 0;
+    GreedyAssign() = default;
+    explicit GreedyAssign(u64 k) : key(k) {}
+    GreedyAssign(const GreedyAssign&) = default;
+    GreedyAssign& operator=(const GreedyAssign&) = default;
+    template <class U>
+    GreedyAssign& operator=(U&) noexcept {
+        key = ~u64{0};
+        return *this;
+    }
+};
+static_assert(laminar::detail::fast_path_eligible<GreedyAssign>);
+
 void test_types() {
     static constexpr size_t sizes[] = {0, 1, 2, 3, 8, 16, 17, 20, 21, 32, 33, 64, 65, 100, 257, 1000, 5000, 40000};
     static constexpr size_t fewer[] = {0, 1, 2, 3, 8, 20, 21, 33, 65, 100, 257, 1000, 6000};
@@ -942,6 +958,40 @@ void test_types() {
             if (ok) seen[r.id] = true;
         }
         CHECK(ok, "Rec16: ids are not a permutation attached to their keys (n=%zu)", n);
+    }
+
+    {
+        const auto cmp = [](const GreedyAssign& a, const GreedyAssign& b) { return a.key < b.key; };
+        const auto check_greedy = [&](const Keys& keys, const char* label) {
+            Keys expected = keys;
+            std::sort(expected.begin(), expected.end());
+            std::vector<GreedyAssign> a(keys.size()), b(keys.size());
+            for (size_t i = 0; i < keys.size(); ++i) {
+                a[i] = GreedyAssign(keys[i]);
+                b[i] = GreedyAssign(keys[i]);
+            }
+            laminar::sort(a.begin(), a.end(), cmp);
+            laminar::sort_no_heap(b.begin(), b.end(), cmp);
+            bool ok = true;
+            for (size_t i = 0; i < keys.size(); ++i) ok &= a[i].key == expected[i] && b[i].key == expected[i];
+            CHECK(ok, "GreedyAssign corrupted values (%s n=%zu)", label, keys.size());
+        };
+        for (const size_t n : {2, 3, 8, 16, 17, 32, 33, 64, 65, 200, 1000}) {
+            for (const size_t gi : {0u, 8u, 15u, 16u})  // uniform, saw_short_16, outliers_5pct, few_16
+                check_greedy(laminar_gen::make(laminar_gen::spec_generators[gi], n, n + gi),
+                             laminar_gen::spec_generators[gi].name);
+        }
+        // Interleaved multi-chain and sparse merges (both directions, spanning the full range).
+        for (const auto [nl, nr] : std::initializer_list<std::pair<size_t, size_t>>{
+                 {300, 300}, {300, 500}, {500, 300}, {12, 400}, {400, 12}}) {
+            Keys keys;
+            keys.reserve(nl + nr);
+            const size_t step_l = std::max<size_t>(1, nr / nl);
+            const size_t step_r = std::max<size_t>(1, nl / nr);
+            for (size_t i = 0; i < nl; ++i) keys.push_back(i * step_l * 2 + 1);
+            for (size_t j = 0; j < nr; ++j) keys.push_back(j * step_r * 2 + 2);
+            check_greedy(keys, "two_runs");
+        }
     }
 }
 
