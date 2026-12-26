@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   ruby:
     runs-on: ubuntu-latest
@@ -44,7 +48,10 @@ jobs:
           python-version: "3.12"
       - run: $CXX --version && $CC --version
       - run: make test-cpp
-      - run: make test-cpp-asan
+      # GCC 15 ASan/UBSan on the single-TU 75-instantiation test suite exceeds GitHub runner RAM/time;
+      # run ASan/UBSan under Clang in CI (and keep `make test-cpp-asan CXX=g++` working locally with -g1).
+      - if: matrix.cxx == 'clang++'
+        run: make test-cpp-asan
 
   verify:
     runs-on: ubuntu-latest

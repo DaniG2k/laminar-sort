@@ -9,7 +9,7 @@ CXX := clang++
 endif
 CPP_BUILD := cpp/build
 CPP_FLAGS := -std=c++20 -Wall -Wextra -Wpedantic -Werror -Icpp/include -Icpp/support -Icpp/ffi
-CPP_ASAN := -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
+CPP_ASAN := -O1 -g1 -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer
 C99_FLAGS := -std=c99 -Wall -Wextra -Wpedantic -Werror -Icpp/ffi
 CPP_LIB := cpp/include/laminar_sort.hpp cpp/support/generators.hpp
 CPP_FFI := cpp/ffi/laminar_ffi.cpp cpp/ffi/laminar_ffi.h
