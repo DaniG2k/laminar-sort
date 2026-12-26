@@ -325,12 +325,12 @@ bimerge(src, h, n, dst):         # src[0..h) and src[h..n) sorted, h = floor(n/2
     if n is odd: dst[of] = (l ≤ lr) ? src[l] : src[r]
 ```
 
-The two chains are independent and must stay branch-free. Implementations use exclusive (half-open) backward indices (`lr = h`, `rr = n`, `ob = n`, reading `src[lr - 1]` and `src[rr - 1]` and writing `dst[ob - 1]`) so no pointer or index is ever formed before the start of a buffer. All reads are in bounds for any comparator outcome. With a strict weak order the cursors meet (`l == lr` and `r == rr` after the odd element is accounted for); §9.2 makes this check mandatory whenever permutation preservation under inconsistent comparators is required.
+The two chains are independent and must stay branch-free. Implementations use exclusive (half-open) backward indices (`lr = h`, `rr = n`, `ob = n`, reading `src[lr - 1]` and `src[rr - 1]` and writing `dst[ob - 1]`) so no pointer or index is ever formed before the start of a buffer. All reads are in bounds for any comparator outcome. With a strict weak order the cursors meet (`l == lr` and `r == rr` after the odd element is accounted for); §9.2 makes this check mandatory whenever permutation preservation under inconsistent comparators is required. Each chain has emitted $t$ elements before step $t$, so in exclusive indices $r = h + t - l$ and $rr = n + h - t - lr$: an implementation may keep only `l` and `lr`, and either cursor equality then implies the other.
 
 ### 4.4 Extended leaf kernel for 33 ≤ n ≤ 64 (cheap ≤ 16-byte fast path)
 
 When `T_SMALL = 64` (trivially copyable types `≤ 16` bytes with cheap comparators such as arithmetic `<` / `>`):
-1. First run an $n - 1$-comparison sorted check; return immediately if already non-decreasing.
+1. First run a sorted check over the $n - 1$ adjacent pairs, 8 pairs per branch, that stops at the first block containing an inversion; return immediately if there is none. A sorted leaf costs $n - 1$ comparisons, and almost every random one 8 before the kernel starts.
 2. Otherwise split `v[0..n)` into four quarters of sizes $q_0, q_1, q_2, q_3 \le 16$, sort each quarter with `net_sort` into a 64-element local buffer `buf`, merge `(q_0, q_1)` and `(q_2, q_3)` into `buf2` using two interleaved `bimerge` passes, and perform one final `bimerge` from `buf2` back into `v` (with the mandatory cursor-consistency check restoring `v` from `buf2` if violated). For expensive comparators, keep `T_SMALL = 32`.
 
 Exact comparison counts (any input): S(n) for n ≤ 16 and S(⌊n/2⌋) + S(⌈n/2⌉) + 2·⌊n/2⌋ for 17 ≤ n ≤ 32:
@@ -978,3 +978,4 @@ The pseudocode above is normative for *what* is compared and moved. [`cpp/includ
 2. **Strict extension with a cheap comparator.** Pairs are tested 8 per branch; the one block in which a run of known direction ends is then re-examined pair by pair (8 extra comparisons per probe at most). A run that begins with a plateau is scanned in blocks of 32 with the outcomes kept: the block in which the plateau ends is not re-examined, and the strict descents that directly follow the end are read from the kept outcomes, so a plateau followed by a strict descent costs exactly n + 4 (§6.2). The other pairs of that one block have been compared as well; those that lie after the first tie of a descent are compared once more in the opposite direction, and those beyond the end of the run are compared again by the next probe: at most 31 extra comparisons per probe. Both effects are $O(1)$ per probe, and sorted, all-equal, strictly descending and plateau-then-strictly-descending inputs pay neither.
 3. **Effective chain count.** `MERGE_CHAINS` is halved for elements above 8 bytes, and a single chain gallops over the whole merge (§2, §8.2).
 4. **No-heap stack buffer.** Bounded in bytes on the generic path (§8.6).
+5. **First piece.** The driver does not compute `desired` for the piece at index 0: the run before it is the dummy, and `power[0]` is never read (§7).

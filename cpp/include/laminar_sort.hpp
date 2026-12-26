@@ -294,12 +294,14 @@ constexpr size_t icbrt(size_t n) noexcept {
 // stay within O(n log n) moves.
 constexpr size_t min_run(size_t n, bool no_heap) noexcept {
     if (no_heap) return std::max<size_t>(32, n / 16);
+    if (n < 17 * 17) return 32;  // 2 * isqrt(n) <= 32: spare small inputs the divisions
     const size_t s = isqrt(n);
     return std::max({size_t{32}, std::min<size_t>(2 * s, 256), s / 4});
 }
 
 // L_STRIDE (spec §6.1): the ceiling of the exponential probe stride.
 constexpr size_t max_stride(size_t n) noexcept {
+    if (n < 6 * 6 * 6) return 32;  // icbrt(n)^2 <= 25
     const size_t c = icbrt(n);
     return std::max<size_t>(32, c * c);
 }
@@ -436,8 +438,20 @@ LAMINAR_ALWAYS_INLINE decltype(auto) take(const V& v, size_t i) {
 
 // A select that is returned by value. For a two-word element this form, unlike a conditional
 // expression assigned in place, lets the compiler keep both words in registers.
-template <class T>
+//
+// Masked asks for code without a branch even where the target has no conditional move for T. That
+// is the case of float and double on x86-64: GCC compiles the plain form to a jump, which merging
+// random runs mispredicts every other time (2.5x slower merges on Zen 3). Combining the bit
+// patterns in integer registers avoids it. Other compilers and targets keep the plain form.
+template <bool Masked, class T>
 LAMINAR_ALWAYS_INLINE T select(bool c, const T& a, const T& b) {
+#if defined(__x86_64__) && defined(__GNUC__) && !defined(__clang__)
+    if constexpr (Masked && std::is_floating_point_v<T> && (sizeof(T) == 4 || sizeof(T) == 8)) {
+        using Bits = std::conditional_t<sizeof(T) == 4, std::uint32_t, std::uint64_t>;
+        const Bits x = std::bit_cast<Bits>(a), y = std::bit_cast<Bits>(b), mask = Bits{0} - Bits{c};
+        return std::bit_cast<T>(y ^ ((x ^ y) & mask));
+    }
+#endif
     return c ? a : b;
 }
 
@@ -530,7 +544,12 @@ LAMINAR_ALWAYS_INLINE size_t med3(const V& v, size_t a, size_t b, size_t c, Less
     if (a == b || a == c) return a;
     if (b == c) return b;
     const bool ab = less(v[a], v[b]), bc = less(v[b], v[c]), ac = less(v[a], v[c]);
-    return ab == bc ? b : (ab == ac ? c : a);
+    // Two assignments in a row, not one nested conditional expression: GCC moves the third
+    // comparison into an arm of the latter, behind a branch that random samples mispredict.
+    size_t median = a;
+    if (ab == ac) median = c;
+    if (ab == bc) median = b;
+    return median;
 }
 
 // Median of three pseudomedians of height h - 1: 3^h samples, drawn with replacement.
@@ -714,27 +733,51 @@ constexpr unsigned sample_height(u64 n) noexcept {
     CE(6,7) CE(8,9)
 // <<< networks
 
+// The elements of a network live in N scalars x0 .. x(N-1), which are loaded and stored one by one:
+//   * A local array filled and emptied by std::memcpy stays in memory with GCC on x86-64, which
+//     copies it in 16-byte vectors. Each vector load of the result spans two elements that the
+//     network has just written one by one; a CPU cannot forward that from its store buffer and
+//     waits until both stores have reached the cache. On Zen 3 an 8-element network took 2.4 times
+//     as long.
+//   * With an array, GCC compiles the selects of a comparator it cannot inline to branches.
+#define LAMINAR_DETAIL_EACH_2(F) F(0) F(1)
+#define LAMINAR_DETAIL_EACH_3(F) LAMINAR_DETAIL_EACH_2(F) F(2)
+#define LAMINAR_DETAIL_EACH_4(F) LAMINAR_DETAIL_EACH_3(F) F(3)
+#define LAMINAR_DETAIL_EACH_5(F) LAMINAR_DETAIL_EACH_4(F) F(4)
+#define LAMINAR_DETAIL_EACH_6(F) LAMINAR_DETAIL_EACH_5(F) F(5)
+#define LAMINAR_DETAIL_EACH_7(F) LAMINAR_DETAIL_EACH_6(F) F(6)
+#define LAMINAR_DETAIL_EACH_8(F) LAMINAR_DETAIL_EACH_7(F) F(7)
+#define LAMINAR_DETAIL_EACH_9(F) LAMINAR_DETAIL_EACH_8(F) F(8)
+#define LAMINAR_DETAIL_EACH_10(F) LAMINAR_DETAIL_EACH_9(F) F(9)
+#define LAMINAR_DETAIL_EACH_11(F) LAMINAR_DETAIL_EACH_10(F) F(10)
+#define LAMINAR_DETAIL_EACH_12(F) LAMINAR_DETAIL_EACH_11(F) F(11)
+#define LAMINAR_DETAIL_EACH_13(F) LAMINAR_DETAIL_EACH_12(F) F(12)
+#define LAMINAR_DETAIL_EACH_14(F) LAMINAR_DETAIL_EACH_13(F) F(13)
+#define LAMINAR_DETAIL_EACH_15(F) LAMINAR_DETAIL_EACH_14(F) F(14)
+#define LAMINAR_DETAIL_EACH_16(F) LAMINAR_DETAIL_EACH_15(F) F(15)
+#define LAMINAR_DETAIL_LOAD(i) T x##i = src[i];
+#define LAMINAR_DETAIL_STORE(i) dst[i] = x##i;
+
 // Compare-exchange. Both selects share one condition, so the pair is always a permutation of its
 // inputs (two independent min/max selects would duplicate one of -0.0 / +0.0), and both compile
 // to conditional moves.
 #define LAMINAR_DETAIL_CE(i, j)                 \
     {                                           \
-        const bool c_ = less(x[j], x[i]);       \
-        const T lo_ = c_ ? x[j] : x[i];         \
-        const T hi_ = c_ ? x[i] : x[j];         \
-        x[i] = lo_;                             \
-        x[j] = hi_;                             \
+        const bool c_ = less(x##j, x##i);       \
+        const T lo_ = c_ ? x##j : x##i;         \
+        const T hi_ = c_ ? x##i : x##j;         \
+        x##i = lo_;                             \
+        x##j = hi_;                             \
     }
 
-// One straight-line function per size. The network runs on a local copy that the compiler keeps
+// One straight-line function per size. The network runs on local copies that the compiler keeps
 // in registers and writes back only on success, so a throwing comparator leaves `dst` untouched.
 #define LAMINAR_DETAIL_NET(N)                                                \
     template <class T, class Less>                                           \
     LAMINAR_ALWAYS_INLINE void net##N(const T* src, T* dst, Less& less) {    \
-        T x[N];                                                              \
-        std::memcpy(x, src, N * sizeof(T));                                  \
+        LAMINAR_DETAIL_EACH_##N(LAMINAR_DETAIL_LOAD)                         \
         LAMINAR_NET_##N(LAMINAR_DETAIL_CE)                                   \
-        std::memcpy(dst, x, N * sizeof(T));                                  \
+        LAMINAR_DETAIL_EACH_##N(LAMINAR_DETAIL_STORE)                        \
     }
 // clang-format on
 LAMINAR_DETAIL_NET(2)
@@ -754,6 +797,23 @@ LAMINAR_DETAIL_NET(15)
 LAMINAR_DETAIL_NET(16)
 #undef LAMINAR_DETAIL_NET
 #undef LAMINAR_DETAIL_CE
+#undef LAMINAR_DETAIL_LOAD
+#undef LAMINAR_DETAIL_STORE
+#undef LAMINAR_DETAIL_EACH_2
+#undef LAMINAR_DETAIL_EACH_3
+#undef LAMINAR_DETAIL_EACH_4
+#undef LAMINAR_DETAIL_EACH_5
+#undef LAMINAR_DETAIL_EACH_6
+#undef LAMINAR_DETAIL_EACH_7
+#undef LAMINAR_DETAIL_EACH_8
+#undef LAMINAR_DETAIL_EACH_9
+#undef LAMINAR_DETAIL_EACH_10
+#undef LAMINAR_DETAIL_EACH_11
+#undef LAMINAR_DETAIL_EACH_12
+#undef LAMINAR_DETAIL_EACH_13
+#undef LAMINAR_DETAIL_EACH_14
+#undef LAMINAR_DETAIL_EACH_15
+#undef LAMINAR_DETAIL_EACH_16
 
 // Sorts src[0..n) into dst[0..n), n <= 16; src == dst is allowed. Deliberately out of line: every
 // kernel calls this one copy of the fifteen networks.
@@ -784,70 +844,85 @@ LAMINAR_NOINLINE void net_sort(const T* src, T* dst, size_t n, Less& less) {
 
 // Bidirectional merge of the sorted halves src[0..h) and src[h..n), h = floor(n/2), into dst: a
 // front chain emits the smallest remaining element and an independent back chain the largest.
-// The back cursors are exclusive, so no pointer is ever formed before the start of a buffer, and
-// every read is in bounds for any comparator outcome.
+//
+// Both chains have emitted t elements before step t, so each keeps one cursor, its position in the
+// left half, and derives the position in the right half from it and t. That halves the comparison
+// results a step has to turn into integers, and the cursors it keeps in registers: GCC on x86-64
+// compiles the loop to 22 instructions per step, against 31 with two pointers per chain.
 template <class T>
 class Bimerge {
 public:
-    Bimerge(const T* src, size_t h, size_t n, T* dst) noexcept
-        : src_(src), dst_(dst), n_(n), l_(src), r_(src + h), le_(src + h), re_(src + n), of_(dst), ob_(dst + n) {}
+    Bimerge(const T* src, size_t h, size_t n, T* dst) noexcept : src_(src), dst_(dst), h_(h), n_(n), l_(0), le_(h) {}
 
-    size_t steps() const noexcept { return n_ / 2; }
+    size_t steps() const noexcept { return h_; }
 
+    // Writes dst[t] and dst[n - 1 - t], for t = 0, 1, .., steps() - 1 in this order. Every read is
+    // in bounds for any comparator outcome, because l <= t and le >= h - t.
     template <class Less>
-    LAMINAR_ALWAYS_INLINE void step(Less& less) {
-        const bool c = less(*r_, *l_);
-        *of_++ = c ? *r_ : *l_;
-        r_ += c;
+    LAMINAR_ALWAYS_INLINE void step(size_t t, Less& less) {
+        const T &x = src_[l_], &y = src_[h_ + t - l_];
+        const bool c = less(y, x);
+        dst_[t] = c ? y : x;
         l_ += !c;
-        const bool d = less(re_[-1], le_[-1]);
-        *--ob_ = d ? le_[-1] : re_[-1];
+        const T &p = src_[le_ - 1], &q = src_[h_ + n_ - 1 - t - le_];
+        const bool d = less(q, p);
+        dst_[n_ - 1 - t] = d ? p : q;
         le_ -= d;
-        re_ -= !d;
     }
 
-    // Places the middle element of an odd n, then checks that the cursors met. They always do
-    // under a strict weak order; if they did not, dst holds duplicates and is restored from src,
-    // which keeps it a permutation (§9.2.2).
+    // Places the middle element of an odd n, then checks that the cursors met in the left half,
+    // which is when they met in the right half too. They always do under a strict weak order; if
+    // they did not, dst holds duplicates and is restored from src, which keeps it a permutation
+    // (§9.2.2).
     LAMINAR_ALWAYS_INLINE void finish() noexcept {
         if (n_ & 1) {
             const bool left = l_ < le_;
-            *of_ = left ? *l_ : *r_;
+            dst_[h_] = src_[left ? l_ : 2 * h_ - l_];
             l_ += left;
-            r_ += !left;
         }
-        if (l_ != le_ || r_ != re_) [[unlikely]]
+        if (l_ != le_) [[unlikely]]
             std::memcpy(dst_, src_, n_ * sizeof(T));
     }
 
 private:
     const T* src_;
     T* dst_;
-    size_t n_;
-    const T *l_, *r_;    // front cursors
-    const T *le_, *re_;  // back cursors, one past the next element to read
-    T *of_, *ob_;
+    size_t h_, n_;
+    size_t l_;   // front cursor: the next left element to read
+    size_t le_;  // back cursor, one past the next left element to read
 };
 
 template <class T, class Less>
 LAMINAR_ALWAYS_INLINE void bimerge(const T* src, size_t h, size_t n, T* dst, Less& less) {
     Bimerge<T> m(src, h, n, dst);
-    for (size_t t = m.steps(); t != 0; --t) m.step(less);
+    for (size_t t = 0; t != m.steps(); ++t) m.step(t, less);
     m.finish();
 }
 
-// Two bimerges interleaved, for twice the instruction-level parallelism.
+// Two bimerges interleaved, for twice the instruction-level parallelism. b is as long as a or takes
+// one step more.
 template <class T, class Less>
 LAMINAR_ALWAYS_INLINE void bimerge_pair(Bimerge<T> a, Bimerge<T> b, Less& less) {
-    const size_t common = std::min(a.steps(), b.steps());
-    for (size_t t = common; t != 0; --t) {
-        a.step(less);
-        b.step(less);
+    for (size_t t = 0; t != a.steps(); ++t) {
+        a.step(t, less);
+        b.step(t, less);
     }
-    for (size_t t = a.steps() - common; t != 0; --t) a.step(less);
-    for (size_t t = b.steps() - common; t != 0; --t) b.step(less);
+    if (b.steps() != a.steps()) b.step(a.steps(), less);
     a.finish();
     b.finish();
+}
+
+// True if v[0..n), n >= 1, is sorted. Stops at the first block of eight pairs with an inversion.
+template <class T, class Less>
+LAMINAR_ALWAYS_INLINE bool leaf_is_sorted(const T* v, size_t n, Less& less) {
+    size_t i = 1;
+    for (; n - i >= 8; i += 8) {
+        bool inverted = false;
+        for (size_t t = 0; t < 8; ++t) inverted |= static_cast<bool>(less(v[i + t], v[i + t - 1]));
+        if (inverted) return false;
+    }
+    while (i != n && !less(v[i], v[i - 1])) ++i;
+    return i == n;
 }
 
 // Sorts v[0..n), n <= LeafMax, where LeafMax is 32 or 64.
@@ -861,9 +936,7 @@ LAMINAR_NOINLINE void small_sort(T* v, size_t n, Less& less) {
         if (n > 32) {
             // Four networks, two interleaved bimerges, one final bimerge -- after a sorted check,
             // because leaves of equal keys are common and a network is oblivious to them.
-            bool inverted = false;
-            for (size_t i = 1; i < n; ++i) inverted |= static_cast<bool>(less(v[i], v[i - 1]));
-            if (!inverted) return;
+            if (detail::leaf_is_sorted(v, n, less)) return;
             T quarters[64], halves[64];
             const size_t n1 = n / 2, n2 = n - n1, h1 = n1 / 2, h2 = n2 / 2;
             detail::net_sort(v, quarters, h1, less);
@@ -954,31 +1027,40 @@ LAMINAR_NOINLINE void heapsort(T* v, size_t n, Less& less) {
 // All merges below take the shorter run in `buf` and write the result over the array. Each keeps
 // the invariant "the unwritten hole in the array is exactly as wide as what is left in buf", so
 // its guard can always restore a permutation by copying the rest of buf into the hole.
+//
+// The kernels are out of line, each with a register allocation of its own. Inlined into the driver
+// they are part of one function of 3000 instructions, where unrelated code decides which chain
+// cursors GCC spills on x86-64 (up to 14% of a sort that merges, on Zen 3).
 template <class T, class Less, bool Gallop, size_t Chains, size_t SparseRatio>
 struct fast_merges {
     static_assert(Chains >= 1 && Chains <= 8);
 
     // -- lookahead steps: both heads (x from the left run, y from the right) live in registers, and
     //    both successors are loaded before the comparison resolves. Ties take the left element.
+    //    The interleaved chains merge runs of similar length, whose outcomes are unpredictable, and
+    //    ask for masked selects. A single chain also gets the lopsided merges, up to SparseRatio to
+    //    one, where a predicted branch, if the compiler makes one, is the faster form.
 
+    template <bool Masked>
     LAMINAR_ALWAYS_INLINE static void forward_step(T* a, const T* left, size_t& l, size_t& r, size_t& out, T& x, T& y,
                                                    Less& less) {
         const T xn = left[l + 1], yn = a[r + 1];
         const bool c = less(y, x);
-        a[out++] = detail::select(c, y, x);
-        x = detail::select(c, x, xn);
-        y = detail::select(c, yn, y);
+        a[out++] = detail::select<Masked>(c, y, x);
+        x = detail::select<Masked>(c, x, xn);
+        y = detail::select<Masked>(c, yn, y);
         r += c;
         l += !c;
     }
 
+    template <bool Masked>
     LAMINAR_ALWAYS_INLINE static void backward_step(T* a, const T* right, size_t& l, size_t& r, size_t& out, T& x, T& y,
                                                     Less& less) {
         const T xn = a[l - 2], yn = right[r - 2];
         const bool c = less(y, x);
-        a[--out] = detail::select(c, x, y);
-        x = detail::select(c, xn, x);
-        y = detail::select(c, y, yn);
+        a[--out] = detail::select<Masked>(c, x, y);
+        x = detail::select<Masked>(c, xn, x);
+        y = detail::select<Masked>(c, y, yn);
         l -= c;
         r -= !c;
     }
@@ -1021,7 +1103,8 @@ struct fast_merges {
     // -- single chains
 
     // Merges left[l..le) with a[r..re) into a[out..re), where out + (le - l) == r.
-    static void chain_forward(T* a, const T* left, size_t l, size_t le, size_t r, size_t re, size_t out, Less& less) {
+    LAMINAR_NOINLINE static void chain_forward(T* a, const T* left, size_t l, size_t le, size_t r, size_t re,
+                                               size_t out, Less& less) {
         scope_guard finish{[&] { std::memcpy(a + out, left + l, (le - l) * sizeof(T)); }};
         size_t streak = 0;
         for (;;) {
@@ -1030,7 +1113,7 @@ struct fast_merges {
             const size_t steps = Gallop ? std::min(rem - 1, gallop_dense) : rem - 1;
             const size_t l0 = l, r0 = r;
             T x = left[l], y = a[r];
-            for (size_t t = steps; t != 0; --t) forward_step(a, left, l, r, out, x, y, less);
+            for (size_t t = steps; t != 0; --t) forward_step<false>(a, left, l, r, out, x, y, less);
             if constexpr (Gallop) {
                 streak = (l == l0 || r == r0) ? streak + steps : 0;
                 if (streak >= gallop_dense) [[unlikely]] {
@@ -1067,7 +1150,8 @@ struct fast_merges {
     }
 
     // Merges a[l0..l) with right[r0..r) into a[l0..out) from the back, where l + (r - r0) == out.
-    static void chain_backward(T* a, const T* right, size_t l0, size_t l, size_t r0, size_t r, size_t out, Less& less) {
+    LAMINAR_NOINLINE static void chain_backward(T* a, const T* right, size_t l0, size_t l, size_t r0, size_t r,
+                                                size_t out, Less& less) {
         scope_guard finish{[&] { std::memcpy(a + (out - (r - r0)), right + r0, (r - r0) * sizeof(T)); }};
         size_t streak = 0;
         for (;;) {
@@ -1076,7 +1160,7 @@ struct fast_merges {
             const size_t steps = Gallop ? std::min(rem - 1, gallop_dense) : rem - 1;
             const size_t l1 = l, r1 = r;
             T x = a[l - 1], y = right[r - 1];
-            for (size_t t = steps; t != 0; --t) backward_step(a, right, l, r, out, x, y, less);
+            for (size_t t = steps; t != 0; --t) backward_step<false>(a, right, l, r, out, x, y, less);
             if constexpr (Gallop) {
                 streak = (l == l1 || r == r1) ? streak + steps : 0;
                 if (streak >= gallop_dense) [[unlikely]] {
@@ -1115,13 +1199,13 @@ struct fast_merges {
     //    beats setting up batches there. They never gallop, which costs O(1) comparisons per
     //    element over the whole sort: a run reaches dense_min after one merge.
 
-    static void lookahead_forward(T* a, size_t nl, size_t nr, const T* left, Less& less) {
+    LAMINAR_NOINLINE static void lookahead_forward(T* a, size_t nl, size_t nr, const T* left, Less& less) {
         const size_t re = nl + nr;
         size_t l = 0, r = nl, out = 0;
         scope_guard finish{[&] { std::memcpy(a + out, left + l, (nl - l) * sizeof(T)); }};
         if (nl > 1 && nr > 1) {
             T x = left[0], y = a[r];
-            while (l + 1 < nl && r + 1 < re) forward_step(a, left, l, r, out, x, y, less);
+            while (l + 1 < nl && r + 1 < re) forward_step<false>(a, left, l, r, out, x, y, less);
         }
         while (l != nl && r != re) {
             const bool c = less(a[r], left[l]);
@@ -1131,12 +1215,12 @@ struct fast_merges {
         }
     }
 
-    static void lookahead_backward(T* a, size_t nl, size_t nr, const T* right, Less& less) {
+    LAMINAR_NOINLINE static void lookahead_backward(T* a, size_t nl, size_t nr, const T* right, Less& less) {
         size_t l = nl, r = nr, out = nl + nr;
         scope_guard finish{[&] { std::memcpy(a + (out - r), right, r * sizeof(T)); }};
         if (nl > 1 && nr > 1) {
             T x = a[l - 1], y = right[r - 1];
-            while (l > 1 && r > 1) backward_step(a, right, l, r, out, x, y, less);
+            while (l > 1 && r > 1) backward_step<false>(a, right, l, r, out, x, y, less);
         }
         while (l != 0 && r != 0) {
             const bool c = less(right[r - 1], a[l - 1]);
@@ -1170,17 +1254,17 @@ struct fast_merges {
     template <size_t... P>
     LAMINAR_ALWAYS_INLINE static void forward_batch(std::index_sequence<P...>, T* a, const T* left, size_t* l,
                                                     size_t* r, size_t* out, T* x, T* y, size_t steps, Less& less) {
-        for (size_t t = steps; t != 0; --t) (forward_step(a, left, l[P], r[P], out[P], x[P], y[P], less), ...);
+        for (size_t t = steps; t != 0; --t) (forward_step<true>(a, left, l[P], r[P], out[P], x[P], y[P], less), ...);
     }
 
     template <size_t... P>
     LAMINAR_ALWAYS_INLINE static void backward_batch(std::index_sequence<P...>, T* a, const T* right, size_t* l,
                                                      size_t* r, size_t* out, T* x, T* y, size_t steps, Less& less) {
-        for (size_t t = steps; t != 0; --t) (backward_step(a, right, l[P], r[P], out[P], x[P], y[P], less), ...);
+        for (size_t t = steps; t != 0; --t) (backward_step<true>(a, right, l[P], r[P], out[P], x[P], y[P], less), ...);
     }
 
     // nl <= nr; a[0..nl) has been copied to left[0..nl).
-    static void chains_forward(T* a, size_t nl, size_t nr, const T* left, Less& less) {
+    LAMINAR_NOINLINE static void chains_forward(T* a, size_t nl, size_t nr, const T* left, Less& less) {
         size_t ci[Chains + 1], cj[Chains + 1];
         corank_cuts(left, nl, a + nl, nr, ci, cj, less);
         size_t l[Chains], le[Chains], r[Chains], re[Chains], out[Chains];
@@ -1233,7 +1317,7 @@ struct fast_merges {
     }
 
     // nr < nl; a[nl..nl+nr) has been copied to right[0..nr).
-    static void chains_backward(T* a, size_t nl, size_t nr, const T* right, Less& less) {
+    LAMINAR_NOINLINE static void chains_backward(T* a, size_t nl, size_t nr, const T* right, Less& less) {
         size_t ci[Chains + 1], cj[Chains + 1];
         corank_cuts(a, nl, right, nr, ci, cj, less);
         size_t l0[Chains], l[Chains], r0[Chains], r[Chains], out[Chains];
@@ -1294,7 +1378,7 @@ struct fast_merges {
     //    is searched: the long side is skipped block by block, then element by element.
 
     // Short run left[0..nl) precedes the long run a[nl..nl+nr). Fills the array from the front.
-    static void sparse_left(T* a, size_t nl, size_t nr, const T* left, Less& less) {
+    LAMINAR_NOINLINE static void sparse_left(T* a, size_t nl, size_t nr, const T* left, Less& less) {
         T* const right = a + nl;
         size_t li = 0, r = 0, streak = 0;  // pending: left[li..nl), right[r..nr); hole: a[li+r .. nl+r)
         scope_guard finish{[&] { std::memcpy(a + li + r, left + li, (nl - li) * sizeof(T)); }};
@@ -1363,7 +1447,7 @@ struct fast_merges {
     }
 
     // Long run a[0..nl) precedes the short run right[0..nr). Fills the array from the back.
-    static void sparse_right(T* a, size_t nl, size_t nr, const T* right, Less& less) {
+    LAMINAR_NOINLINE static void sparse_right(T* a, size_t nl, size_t nr, const T* right, Less& less) {
         size_t l = nl, s = nr, streak = 0;  // pending: a[0..l), right[0..s); hole: a[l .. l+s)
         scope_guard finish{[&] { std::memcpy(a + l, right, s * sizeof(T)); }};
         while (s > 3 && l != 0) {
@@ -2328,8 +2412,9 @@ public:
                 const Piece piece = scanner.next(idx);
                 Cfg::on_piece(idx, piece.len, piece.sorted);
                 next = {idx, piece.len, piece.sorted, piece.sorted};
-                // Doubled midpoints of prev and next.
-                desired = merge_power(prev.start + idx, 2 * idx + piece.len, n_);
+                // Doubled midpoints of prev and next. The first piece follows the dummy, not a run,
+                // and power[0] is never read, so its two divisions are skipped.
+                if (idx != 0) desired = merge_power(prev.start + idx, 2 * idx + piece.len, n_);
             }
             while (sp > 1 && power[sp - 1] >= desired) {
                 prev = merge_runs(stack[sp - 1], prev);
