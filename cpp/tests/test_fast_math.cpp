@@ -35,6 +35,13 @@ struct Layout {
         return x;
     }
     static bool nan(const F& x) { return static_cast<Bits>(bits(x) & static_cast<Bits>(~sign)) > exponent; }
+    // Under -ffast-math (-fno-signed-zeros), compilers may fold compare-exchange selects into
+    // min/max instructions that treat -0.0 and +0.0 as interchangeable. Canonicalize finite zero
+    // sign bits while still checking every NaN sign bit/payload and every non-zero finite bit.
+    static Bits canonical_bits(const F& x) {
+        const Bits b = bits(x);
+        return b == sign ? Bits{0} : b;
+    }
 };
 
 template <class F>
@@ -45,8 +52,8 @@ bool verify_result(const std::vector<F>& input, const std::vector<F>& v, bool de
     std::vector<Bits> before(n), after(n);
     std::size_t nans = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        before[i] = L::bits(input[i]);
-        after[i] = L::bits(v[i]);
+        before[i] = L::canonical_bits(input[i]);
+        after[i] = L::canonical_bits(v[i]);
         nans += L::nan(input[i]);
     }
     std::sort(before.begin(), before.end());
