@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use Laminar Sort in research, benchmarks, or software, please cite it as below."
+title: "Laminar Sort: Adaptive Unstable Sorting with In-Place Outlier-Tolerant Run Detection"
+type: software
+authors:
+  - family-names: Pestilli
+    given-names: Daniele
+    email: byakugan.87@gmail.com
+    alias: DaniG2k
+repository-code: "https://github.com/DaniG2k/laminar-sort"
+url: "https://github.com/DaniG2k/laminar-sort"
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-26"
+keywords:
+  - sorting
+  - algorithms
+  - adaptive sorting
+  - quicksort
+  - mergesort
+  - sorting networks
+  - powersort
+  - outlier detection
+  - C++20
+abstract: >-
+  Laminar Sort is an unstable, O(n log n) worst-case comparison sorting algorithm
+  combining branchless small-input sorting networks, sublinear recursive median-of-3
+  pivot sampling, branchless cyclic Lomuto partitioning with equal-key stripping,
+  an in-place lagged-pop outlier-tolerant natural-run scanner, and Powersort-scheduled
+  multi-chain co-rank merging with two-sided galloping.

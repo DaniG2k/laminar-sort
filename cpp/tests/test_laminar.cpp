@@ -2721,6 +2721,46 @@ void test_odr() {
     }
 }
 
+void test_self_cmp() {
+    // Comparators must never receive the same element address on both sides (matches the
+    // `self_cmp` safety invariant in Voultapher/sort-research-rs).
+    std::mt19937_64 rng(20261226);
+    const auto check_type = [&](auto tag) {
+        using T = decltype(tag);
+        for (const size_t n : {2, 3, 5, 16, 32, 64, 128, 500, 5000}) {
+            std::vector<Keys> inputs;
+            Keys v(n);
+            for (size_t i = 0; i < n; ++i) v[i] = rng();
+            inputs.push_back(v);
+            for (size_t i = 0; i < n; ++i) v[i] = n - i;
+            inputs.push_back(v);
+            for (size_t i = 0; i < n; ++i) v[i] = rng() % 5;
+            inputs.push_back(v);
+            for (size_t i = 0; i < n; ++i) v[i] = (i * 100 < n * 95) ? i : rng();
+            inputs.push_back(v);
+            for (const Keys& in : inputs) {
+                for (const bool no_heap : {false, true}) {
+                    std::vector<T> data = build<T>(in);
+                    bool saw_self = false;
+                    const auto less = [&](const T& a, const T& b) {
+                        if (std::addressof(a) == std::addressof(b)) saw_self = true;
+                        return order_key(a) < order_key(b);
+                    };
+                    if (no_heap)
+                        laminar::sort_no_heap(data.begin(), data.end(), less);
+                    else
+                        laminar::sort(data.begin(), data.end(), less);
+                    CHECK(!saw_self && sorted_by(data, KeyLess{}), "self_cmp failed for n=%zu (no_heap=%d)", n,
+                          int{no_heap});
+                }
+            }
+        }
+    };
+    check_type(u64{});
+    check_type(Wide64{});
+    check_type(MoveOnly{});
+}
+
 // ---- main ---------------------------------------------------------------------------------------
 
 struct Section {
@@ -2748,6 +2788,7 @@ constexpr Section sections[] = {
     {"merge_kernels", test_merge_kernels},
     {"odr", test_odr},
     {"ffi", test_ffi},
+    {"self_cmp", test_self_cmp},
     {"fuzz", test_fuzz},
 };
 

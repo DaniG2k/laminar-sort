@@ -527,6 +527,8 @@ LAMINAR_ALWAYS_INLINE size_t corank(const L& left, const R& right, size_t h, siz
 
 template <class V, class Less>
 LAMINAR_ALWAYS_INLINE size_t med3(const V& v, size_t a, size_t b, size_t c, Less& less) {
+    if (a == b || a == c) return a;
+    if (b == c) return b;
     const bool ab = less(v[a], v[b]), bc = less(v[b], v[c]), ac = less(v[a], v[c]);
     return ab == bc ? b : (ab == ac ? c : a);
 }
@@ -2285,6 +2287,14 @@ struct Run {
     bool pristine;  // sorted exactly as the scanner delivered it: no work is invested in it yet
 };
 
+template <size_t Div>
+constexpr size_t scratch_cap(size_t n) noexcept {
+    if constexpr (Div == 0)
+        return 0;
+    else
+        return n / Div;
+}
+
 template <class K, class Less>
 class Driver {
     using iterator = typename K::iterator;
@@ -2292,7 +2302,7 @@ class Driver {
 
 public:
     Driver(iterator a, size_t n, Less& less, u64 seed_mix) noexcept
-        : a_(a), n_(n), less_(less), seed_mix_(seed_mix), scratch_(Cfg::scratch_div == 0 ? 0 : n / Cfg::scratch_div) {}
+        : a_(a), n_(n), less_(less), seed_mix_(seed_mix), scratch_(detail::scratch_cap<Cfg::scratch_div>(n)) {}
 
     void run() {
         Scanner<K, Less> scanner(a_, n_, less_);
