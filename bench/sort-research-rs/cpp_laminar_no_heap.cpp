@@ -5,6 +5,7 @@
 
 #include "shared.h"
 
+namespace {
 template <typename T, typename F>
 uint32_t sort_by_impl(T* data, size_t len, F cmp_fn, uint8_t* ctx) noexcept {
     try {
@@ -14,6 +15,7 @@ uint32_t sort_by_impl(T* data, size_t len, F cmp_fn, uint8_t* ctx) noexcept {
     }
     return 0;
 }
+}  // namespace
 
 extern "C" {
 // --- i32 ---
