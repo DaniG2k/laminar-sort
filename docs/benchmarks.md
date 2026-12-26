@@ -120,6 +120,28 @@ Summary across all 60 cases on `linux/amd64`:
 
 All 45 `[]int` cases (**3.20×** geomean) and all 6 `[]float64` cases (**5.02×** geomean) improved; 60-case geomean **2.81×**.
 
+### `darwin/arm64` — v2 upgrade (Go tip toolchain, 56 `slices.Sort` cases, medians of 5, `0 allocs/op`)
+
+Upgrading `go/laminar.go` and Go CL `875762` to v2 (lagged-pop outlier-tolerant scanner, `33..64` merge leaf, 1-word 3-sample packing, 512-element stack-buffer multi-chain co-rank + block-skip sparse + two-sided galloping merge) lifts the 56-case geometric mean over Go stdlib `slices.Sort` from **3.40×** (v1 / patchset 7) to **4.18×** (v2):
+
+| Benchmark | Go stdlib `slices.Sort` | Laminar v1 (ps7) | **Laminar v2** | v2 vs stdlib | v2 vs v1 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `Int/n=16/random` | 137.1 ns | 32.2 ns | **26.7 ns** | **5.14×** | 1.21× |
+| `Int/n=64/random` | 992.2 ns | 273.4 ns | **256.7 ns** | **3.87×** | 1.07× |
+| `Int/n=100K/random` | 4.25 ms | 866.8 µs | **858.4 µs** | **4.95×** | 1.01× |
+| `Int/n=100K/swaps_1pct` | 695.5 µs | 228.9 µs | **127.0 µs** | **5.48×** | **1.80×** |
+| `Int/n=100K/overwrites_1pct` | 1.22 ms | 183.7 µs | **87.4 µs** | **13.92×** | **2.10×** |
+| `Int/n=100K/overwrites_5pct` | 1.45 ms | 539.9 µs | **219.1 µs** | **6.60×** | **2.46×** |
+| `Int/n=100K/outlier_bursts` | 1.27 ms | 910.7 µs | **99.7 µs** | **12.71×** | **9.13×** |
+| `Int/n=100K/pipe_organ` | 867.8 µs | 188.9 µs | **149.1 µs** | **5.82×** | **1.27×** |
+| `Int/n=100K/saw_ascending` | 1.69 ms | 456.6 µs | **380.2 µs** | **4.44×** | **1.20×** |
+| `Int/n=1M/random` | 49.40 ms | 9.93 ms | **9.81 ms** | **5.04×** | 1.01× |
+| `Int/n=1M/swaps_1pct` | 8.30 ms | 2.45 ms | **1.78 ms** | **4.66×** | **1.38×** |
+| `Float64/n=100K/random` | 5.06 ms | 979.7 µs | **987.7 µs** | **5.12×** | 0.99× |
+| `Float64/n=100K/swaps_1pct` | 968.2 µs | 262.7 µs | **155.9 µs** | **6.21×** | **1.68×** |
+| `Float64/n=100K/overwrites_5pct` | 1.87 ms | 601.7 µs | **259.1 µs** | **7.23×** | **2.32×** |
+| **Geomean (56 cases)** | 1.00× | 3.40× | **4.18×** | **4.18×** | **1.23×** |
+
 ### Binary size trade-off (Go)
 
 Minimal `main` packages calling `slices.Sort`:
@@ -137,6 +159,8 @@ Minimal `main` packages calling `slices.Sort`:
 | --- | ---: | ---: | --- |
 | `darwin/arm64` (Apple M5 Pro) | **6.05×** (up to **28.1×** 1%-swapped Floats, **16.1×** random Floats, **9.04×** random ints) | **1.41×** | **139 / 29 / 0** |
 | `linux/x86_64` (Intel Xeon 8358) | **4.48×** (up to **33.4×** sorted Floats, **8.77×** random Floats, **4.15×** random ints) | **1.30×** | **130 / 38 / 0** |
+
+Upgrading PR `#20921`'s C99 `internal/sort.h` to v2 adds a further **1.06×–3.79×** speedup on `Array#sort` (at $n = 1{,}000{,}000$ on Apple M5 Pro: `overwrites_5pct` `6.92 → 1.82 ns` **3.79×**, `swaps_1pct` `2.35 → 1.17 ns` **2.01×**, `pipe_organ` `1.82 → 0.95 ns` **1.92×**, `sorted` `0.42 → 0.29 ns` **1.45×**, `random_s95` `1.64 → 1.16 ns` **1.42×**, `saw_ascending` `3.81 → 2.69 ns` **1.42×**, `random` `8.23 → 7.78 ns` **1.06×**) while cutting peak scratch memory in half ($\le n/2$).
 
 ---
 
