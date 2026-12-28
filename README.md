@@ -62,8 +62,9 @@ Laminar Sort is not a single isolated primitive — it synthesizes and adapts we
 
 ---
 
-## Upstream explorations
+## Upstream integrations & explorations
 
+- **[`Voultapher/sort-research-rs`](https://github.com/Voultapher/sort-research-rs) PR [#38](https://github.com/Voultapher/sort-research-rs/pull/38) (merged):** Both `cpp_laminar` and `cpp_laminar_no_heap` are included upstream behind `--features cpp_laminar` (commit [`d48cbe3`](https://github.com/Voultapher/sort-research-rs/commit/d48cbe37f0889407917ab66f7c3648c8f0b92ed1)).
 - **CRuby PR [#20921](https://github.com/ruby/ruby/pull/20921):** C99 numeric fast path for `Array#sort` and `Enumerable#sort_by` (4.5×–6.0× faster on `Array#sort` across `linux/x86_64` and `darwin/arm64`, 0 regressions across 168 benchmark cases).
 - **Go [CL 875762](https://go-review.googlesource.com/c/go/+/875762) / Issue [#84214](https://github.com/golang/go/issues/84214):** Pure-safe, zero-allocation numeric specialization for `slices.Sort` (2.5×–5.7× faster on numeric slices across `linux/amd64` and `darwin/arm64`).
 
@@ -149,7 +150,15 @@ make verify
 
 ## Headline SOTA benchmarks (`sort-research-rs`, `u64`, $n = 10^6$)
 
-Measured on Apple M5 Pro (`darwin/arm64`, Criterion 15 samples, `ns/element`, lower is better) inside a local checkout of [`Voultapher/sort-research-rs`](https://github.com/Voultapher/sort-research-rs) (passing all 282 supported functionality and safety tests; full tables including Go & CRuby in [`docs/benchmarks.md`](docs/benchmarks.md)):
+Laminar Sort (`cpp_laminar` and `cpp_laminar_no_heap`) is merged upstream in [`Voultapher/sort-research-rs`](https://github.com/Voultapher/sort-research-rs) ([PR #38](https://github.com/Voultapher/sort-research-rs/pull/38)). To reproduce directly from upstream:
+
+```sh
+git clone https://github.com/Voultapher/sort-research-rs.git
+cd sort-research-rs
+cargo bench --features cpp_laminar -- cpp_laminar-hot-u64-random-1000000
+```
+
+Measured on Apple M5 Pro (`darwin/arm64`, Criterion 15 samples, `ns/element`, lower is better) inside [`Voultapher/sort-research-rs`](https://github.com/Voultapher/sort-research-rs) (passing all FFI-supported functionality and safety tests in `sort_test_tools`; full tables including Go & CRuby in [`docs/benchmarks.md`](docs/benchmarks.md)):
 
 | Pattern | **Laminar v2** | **Laminar (no-heap)** | `ipnsort` | `driftsort` (Rust std) | `glidesort` | `dmsort` | `crumsort` | `pdqsort` | libc++ `std::sort` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

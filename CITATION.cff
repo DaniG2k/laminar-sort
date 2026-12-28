@@ -10,8 +10,8 @@ authors:
 repository-code: "https://github.com/DaniG2k/laminar-sort"
 url: "https://github.com/DaniG2k/laminar-sort"
 license: MIT
-version: "1.0.0"
-date-released: "2026-12-26"
+version: "2.1.0"
+date-released: "2026-12-28"
 keywords:
   - sorting
   - algorithms

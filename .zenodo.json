@@ -1,0 +1,22 @@
+{
+  "title": "Laminar Sort: Adaptive Unstable Sorting with In-Place Outlier-Tolerant Run Detection",
+  "description": "An unstable, O(n log n) worst-case comparison sorting algorithm combining branchless small-input sorting networks, sublinear recursive median-of-3 pivot sampling, branchless cyclic Lomuto partitioning with equal-key stripping, an in-place lagged-pop outlier-tolerant natural-run scanner, and Powersort-scheduled multi-chain co-rank merging with two-sided galloping. Includes C++20, Go, and Ruby implementations, formal specifications and proofs, exhaustive 0-1 sorting-network verifiers, benchmarks, and an interactive browser visualizer.",
+  "creators": [
+    {
+      "name": "Pestilli, Daniele"
+    }
+  ],
+  "license": "MIT",
+  "upload_type": "software",
+  "keywords": [
+    "sorting",
+    "algorithms",
+    "adaptive sorting",
+    "quicksort",
+    "mergesort",
+    "sorting networks",
+    "powersort",
+    "outlier detection",
+    "C++20"
+  ]
+}
