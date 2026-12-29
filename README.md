@@ -1,5 +1,7 @@
 # Laminar Sort
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25741864.svg)](https://doi.org/10.5281/zenodo.25741864)
+
 An unstable, $O(n \log n)$ worst-case comparison sorting algorithm designed for modern out-of-order CPUs. It combines branchless small-input sorting networks, recursive median-of-three pivot sampling, branchless cyclic Lomuto partitioning with fat-on-demand equal-element stripping, an introspective heapsort fallback, and an outlier-tolerant natural-run scanner.
 
 The name comes from the central idea: already-ordered stretches ("laminar runs") pass through with minimal work, while genuinely disordered regions ("turbulent gaps") are sorted by a branchless quicksort core.
